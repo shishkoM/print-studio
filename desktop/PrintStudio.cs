@@ -14,7 +14,7 @@ using System.Collections.Generic;
 using System.Linq;
 [assembly: AssemblyTitle("Print Studio")]
 [assembly: AssemblyDescription("Local print layout editor for Windows")]
-[assembly: AssemblyVersion("5.5.0.0")]
+[assembly: AssemblyVersion("5.5.1.0")]
 namespace PrintStudio {
  internal static class Studio {
     internal const string Queue="Print Studio 5", PdfQueue="Print Studio 5 (PDF)", Key=@"Software\PrintStudioDesk";

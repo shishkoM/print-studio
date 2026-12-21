@@ -44,12 +44,10 @@ if "script-src 'sha256-"+expected+"'" not in html:
 editor=out/'PrintStudio.exe'
 dlls=[wv/'lib/net462'/('Microsoft.Web.WebView2.'+s+'.dll') for s in ('Core','WinForms')]
 compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/Cards-Duplex-A4.html,studio.html'])
-if os.getenv('PRINTSTUDIO_WORKFLOW_DLL'):
-    workflow=P(os.environ['PRINTSTUDIO_WORKFLOW_DLL'])
-    if sha(workflow.read_bytes()) != '78a89fff4cb54e88c81809865f52376436820637c666d1e9a68e8f4ec8f666da':raise ValueError("unexpected local workflow")
-else:
-    run('cargo','build','--manifest-path','psa/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')
-    workflow=P('psa/target/x86_64-pc-windows-msvc/release/printstudio_workflow.dll')
+# Always build both WinRT tasks from this checkout. The previous prebuilt
+# workflow only implemented the print job task.
+run('cargo','build','--manifest-path','psa/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')
+workflow=P('psa/target/x86_64-pc-windows-msvc/release/printstudio_workflow.dll')
 files={p.name:p.read_bytes() for p in [editor,*dlls,wv/'runtimes/win-x64/native/WebView2Loader.dll',P('psa/Printer.xml'),P('psa/Workflow-Notices.txt')]}
 files['PrintWorkflow.dll']=workflow.read_bytes()
 for n in ('LICENSE.txt','NOTICE.txt'): files['WebView2-'+n]=(wv/n).read_bytes()
@@ -72,9 +70,50 @@ for elem,num in [(app,10),(extension,11)]:
     key='{http://schemas.microsoft.com/appx/manifest/uap/windows10/%d}SupportsMultipleInstances'%num
     if elem is None or elem.get(key)!='true':raise ValueError('multi-instance declaration missing')
 assert extension.attrib['EntryPoint']==mf.find('.//m:ActivatableClass',ns).attrib['ActivatableClassId']
-assert extension.find('p:PrintSupportVirtualPrinter',ns).get('PdcFile') in files
+printer=extension.find('p:PrintSupportVirtualPrinter',ns)
+assert printer.get('PdcFile') in files
+assert printer.get('DisplayName')=='ms-resource:PrinterName'
+ns['s']='http://schemas.microsoft.com/appx/manifest/printsupport/windows10'
+support=app.find('./m:Extensions/s:Extension[@Category="windows.printSupportExtension"]',ns)
+assert support.get('EntryPoint') in {c.get('ActivatableClassId') for c in mf.findall('.//m:ActivatableClass',ns)}
+def compile_printer_resources(identity):
+    # The print deployment extension resolves its display name through MRT,
+    # even though a literal also passes generic AppxManifest validation.
+    sdk=P(os.environ['ProgramFiles(x86)'])/'Windows Kits'/'10'/'bin'
+    candidates=[p for p in sdk.glob('10.0.*/x64/makepri.exe')
+                if int(p.parents[1].name.split('.')[2])>=26100]
+    if not candidates:
+        raise RuntimeError('Install Windows SDK 10.0.26100 or newer with MakePri.exe.')
+    tool=max(candidates,key=lambda p:tuple(map(int,p.parents[1].name.split('.'))))
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=cache.resolve()) as temp:
+        work=P(temp)
+        folder=work/'project'
+        for lang in ('he-IL','en-US'):
+            strings=folder/'Strings'/lang
+            strings.mkdir(parents=True)
+            shutil.copyfile('psa/Resources.resw',strings/'Resources.resw')
+        config=work/'config.xml'
+        result=work/'resources.pri'
+        dump=work/'dump.xml'
+        run(tool,'createconfig','/cf',config,'/dq','en-US','/pv','10.0','/o')
+        # Bundle both languages in the MSIX. Do not create satellite packages.
+        doc=ET.parse(config)
+        for child in list(doc.getroot()):
+            if child.tag.split('}')[-1].lower()=='packaging':
+                doc.getroot().remove(child)
+        doc.write(config,encoding='utf-8',xml_declaration=True)
+        run(tool,'new','/pr',folder,'/cf',config,'/in',identity,'/of',result,'/o')
+        run(tool,'dump','/if',result,'/of',dump,'/dt','detailed','/o')
+        index=ET.tostring(ET.parse(dump).getroot(),encoding='unicode')
+        if 'PrinterName' not in index or 'Print Studio 5' not in index:
+            raise ValueError('Missing printer display name in resources.pri')
+        print('PASS printer name resource',identity,result.stat().st_size)
+        return result.read_bytes()
+
+files['resources.pri']=compile_printer_resources(mf.find('m:Identity',ns).get('Name'))
 types=ET.Element('Types',xmlns='http://schemas.openxmlformats.org/package/2006/content-types')
-for ext,mime in {'png':'image/png','txt':'text/plain','dll':'application/octet-stream','exe':'application/octet-stream','xml':'application/xml'}.items():
+for ext,mime in {'pri':'application/octet-stream','png':'image/png','txt':'text/plain','dll':'application/octet-stream','exe':'application/octet-stream','xml':'application/xml'}.items():
     ET.SubElement(types,'Default',Extension=ext,ContentType=mime)
 for n,mime in [('AppxBlockMap','blockmap'),('AppxManifest','manifest')]:
     ET.SubElement(types,'Override',PartName='/'+n+'.xml',ContentType='application/vnd.ms-appx.'+mime+'+xml')

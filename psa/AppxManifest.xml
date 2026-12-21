@@ -3,11 +3,12 @@
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ xmlns:printsupport="http://schemas.microsoft.com/appx/manifest/printsupport/windows10"
  xmlns:printsupport2="http://schemas.microsoft.com/appx/manifest/printsupport/windows10/2"
  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
  xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
- IgnorableNamespaces="uap uap10 uap11 desktop rescap printsupport2">
- <Identity Name="Local.PrintStudio5.Preview" Version="5.5.0.0" ProcessorArchitecture="x64"
+ IgnorableNamespaces="uap uap10 uap11 desktop rescap printsupport printsupport2">
+ <Identity Name="Local.PrintStudio5.Preview" Version="5.5.1.0" ProcessorArchitecture="x64"
    Publisher="CN=Print Studio Preview, OID.2.25.311729368913984317654407730594956997722=1"/>
  <Properties>
   <DisplayName>Print Studio 5</DisplayName>
@@ -21,10 +22,12 @@
    <uap:VisualElements DisplayName="Print Studio 5" Description="סטודיו להדפסה" BackgroundColor="transparent"
      Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Icon.png"/>
    <Extensions>
+    <printsupport:Extension Category="windows.printSupportExtension" EntryPoint="PrintStudio.Tasks.Support" uap11:SupportsMultipleInstances="true"
+      uap10:RuntimeBehavior="windowsApp" uap10:TrustLevel="appContainer" />
     <printsupport2:Extension Category="windows.printSupportVirtualPrinterWorkflow" EntryPoint="PrintStudio.Tasks.Workflow"
       uap10:RuntimeBehavior="windowsApp" uap10:TrustLevel="appContainer"
       uap11:SupportsMultipleInstances="true">
-     <printsupport2:PrintSupportVirtualPrinter DisplayName="Print Studio 5" PrinterUri="printstudio5:preview" PreferredInputFormat="application/oxps" PdcFile="Printer.xml">
+     <printsupport2:PrintSupportVirtualPrinter DisplayName="ms-resource:PrinterName" PrinterUri="printstudio5:preview" PreferredInputFormat="application/oxps" PdcFile="Printer.xml">
        <printsupport2:SupportedFormats><printsupport2:SupportedFormat Type="application/pdf" MaxVersion="1.7"/></printsupport2:SupportedFormats>
      </printsupport2:PrintSupportVirtualPrinter>
     </printsupport2:Extension>
@@ -36,7 +39,9 @@
  </Applications>
  <Extensions>
    <Extension Category="windows.activatableClass.inProcessServer">
-     <InProcessServer><Path>PrintWorkflow.dll</Path><ActivatableClass ActivatableClassId="PrintStudio.Tasks.Workflow" ThreadingModel="both"/></InProcessServer>
+     <InProcessServer><Path>PrintWorkflow.dll</Path><ActivatableClass ActivatableClassId="PrintStudio.Tasks.Workflow" ThreadingModel="both"/>
+       <ActivatableClass ActivatableClassId="PrintStudio.Tasks.Support" ThreadingModel="both"/>
+     </InProcessServer>
    </Extension>
  </Extensions>
  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>

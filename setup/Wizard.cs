@@ -13,7 +13,7 @@ namespace PrintStudio.Setup {
         readonly Button install,launch,help;
         readonly Label status;
         readonly ProgressBar progress;
-        bool busy,installed;
+        bool busy,installed,verifyOnly;
         readonly Panel body;
         internal Wizard(){
             Text="התקנת סטודיו להדפסה";
@@ -32,7 +32,7 @@ namespace PrintStudio.Setup {
             body.Controls.Add(top);
             top.Controls.Add(new PictureBox{Bounds=new Rectangle(535,17,60,60),Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom});
             top.Controls.Add(new Label{Text="סטודיו להדפסה",Bounds=new Rectangle(150,8,365,47),Font=new Font("Segoe UI",21,FontStyle.Bold),ForeColor=Color.White});
-            top.Controls.Add(new Label{Text="Print Studio   /   5.5   /   Windows x64",RightToLeft=RightToLeft.No,TextAlign=ContentAlignment.MiddleRight,Bounds=new Rectangle(90,54,422,24),ForeColor=Color.FromArgb(164,231,218)});
+            top.Controls.Add(new Label{Text="Print Studio   /   5.5.1   /   Windows x64",RightToLeft=RightToLeft.No,TextAlign=ContentAlignment.MiddleRight,Bounds=new Rectangle(90,54,422,24),ForeColor=Color.FromArgb(164,231,218)});
             AddLabel("איך תרצו להעביר מסמכים לסטודיו?",104,33,13,true);
             pdf=Choice("עורך ומדפסת PDF מקומית",145,"שמירה בשם קובץ לבחירתכם. העורך יקרא קבצים מתיקיית Print Studio PDF. הוספת המדפסת דורשת אישור מנהל.");
             editor=Choice("עורך בלבד",231,"התקנה למשתמש הנוכחי ללא הרשאות מנהל. אפשר לפתוח מסמכים קיימים או להוסיף את מדפסת ה־PDF ידנית.");
@@ -49,7 +49,11 @@ namespace PrintStudio.Setup {
             launch=ActionButton("פתיחת העורך",220,173,false);launch.Enabled=false;
             help=ActionButton("הוספה ידנית",28,178,false);
             install.Click+=Install;
-            help.Click+=(s,e)=>Manual();
+            help.Click+=(s,e)=>{
+                if(!auto.Checked){Manual();return;}
+                try{Process.Start(new ProcessStartInfo("ms-settings:printers"){UseShellExecute=true});}
+                catch(Exception ex){Program.Error(ex);}
+            };
             launch.Click+=(s,e)=>{try{Process.Start(new ProcessStartInfo(Payload.Editor){UseShellExecute=true,WorkingDirectory=Payload.Folder});}catch(Exception ex){Program.Error(ex);}};
             foreach(var r in new[]{pdf,editor,auto})r.CheckedChanged+=(s,e)=>RefreshChoice();
             AddLabel("אפשר לסגור את המתקין בסיום. הקבצים המקוריים נשארים אצלכם.",573,30,9,false);
@@ -77,9 +81,11 @@ namespace PrintStudio.Setup {
             b.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(175,198,198);body.Controls.Add(b);return b;
         }
         void RefreshChoice(){
+            verifyOnly=false;
+            help.Text=auto.Checked?"מדפסות וסורקים":"הוספה ידנית";
             desktop.Enabled=!auto.Checked;
             install.Text=auto.Checked?"התקנה אוטומטית":pdf.Checked?"התקנה והוספה":"התקנת העורך";
-            status.Text=auto.Checked?"אם הרישום ייכשל, אפשר לבחור במסלול ה־PDF בחלק העליון.":pdf.Checked?"שם המדפסת יהיה Print Studio 5 (PDF). המתקין לא משנה את מדפסת ברירת המחדל.":"העורך יופיע בתפריט התחל בשם Print Studio 5 (PDF).";
+            status.Text=auto.Checked?"לאחר רישום החבילה נבדוק ש־Windows יצר את המדפסת Print Studio 5 עבור המשתמש הנוכחי.":pdf.Checked?"שם המדפסת יהיה Print Studio 5 (PDF). המתקין לא משנה את מדפסת ברירת המחדל.":"העורך יופיע בתפריט התחל בשם Print Studio 5 (PDF).";
         }
         internal void Manual(){
             var result=MessageBox.Show(this,
@@ -89,6 +95,29 @@ namespace PrintStudio.Setup {
             "הוספת מדפסת ידנית",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button1,MessageBoxOptions.RightAlign|MessageBoxOptions.RtlReading);
             if(result==DialogResult.Yes)try{Process.Start(new ProcessStartInfo("ms-settings:printers"){UseShellExecute=true});}catch(Exception ex){Program.Error(ex);}
         }
+        async Task<bool> ConfirmQueue(bool direct,int seconds){
+            var clock=Stopwatch.StartNew();
+            do {
+                int left=Math.Max(0,seconds-(int)clock.Elapsed.TotalSeconds);
+                status.Text=direct?"ממתין להופעת המדפסת Print Studio 5 ברשימת המדפסות… עד "+left+" שניות.":"בודק את מדפסת ה־PDF…";
+                if(await Task.Run(()=>direct?Printer.Present("Print Studio 5"):Printer.Matches()))return true;
+                if(left==0)break;
+                await Task.Delay(600);
+            }while(true);
+            return false;
+        }
+        async Task ShowQueueResult(bool direct,int seconds){
+            bool ready=await ConfirmQueue(direct,seconds);
+            if(direct){
+                verifyOnly=true;
+                install.Text="בדיקה חוזרת";
+                status.Text=ready?"המדפסת Print Studio 5 זמינה. פתחו מחדש את Word ובחרו בה להדפסת ניסיון.":
+                    "החבילה נרשמה, אך Print Studio 5 לא הופיעה. נסו בדיקה חוזרת או בחרו למעלה בעורך ומדפסת PDF מקומית.";
+            }else{
+                status.Text=ready?"ההתקנה הושלמה. פתחו את העורך ושמרו PDF בשם חדש בתיקיית Print Studio PDF.":
+                    "מדפסת ה־PDF לא אומתה. ניתן לפתוח את העורך ולגרור אליו קובץ, או לבחור בהוספה ידנית.";
+            }
+        }
         async void Install(object sender,EventArgs e){
             if(busy)return;
             busy=true;
@@ -96,6 +125,7 @@ namespace PrintStudio.Setup {
             foreach(var c in new Control[]{install,launch,help,pdf,editor,auto,desktop})c.Enabled=false;
             progress.Visible=true;
             try{
+                if(direct&&verifyOnly){await ShowQueueResult(true,8);return;}
                 if(!direct){
                     status.Text="מחלץ את העורך ובודק את הקבצים…";
                     await Task.Run(()=>Payload.Extract(Payload.Folder));
@@ -110,8 +140,7 @@ namespace PrintStudio.Setup {
                     status.Text=direct?"הרישום לא הושלם. בחרו במסלול ה־PDF להתקנה נפרדת.":"העורך מותקן. הוספת המדפסת לא הושלמה. אפשר להשתמש ב־Microsoft Print to PDF.";
                     return;
                 }
-                bool ready=await Task.Run(()=>direct?Printer.Present("Print Studio 5"):Printer.Matches());
-                status.Text=!ready?"Windows סיים את הפעולה אך המדפסת עדיין אינה ברשימה. בדקו במדפסות וסורקים.":direct?"המדפסת רשומה. פתחו את Print Studio 5 מתפריט התחל ובדקו קליטה רצופה.":"ההתקנה הושלמה. פתחו את העורך ושמרו PDF בשם חדש בתיקיית Print Studio PDF.";
+                await ShowQueueResult(direct,direct?25:5);
             } catch(Win32Exception ex) when(ex.NativeErrorCode==1223){
                 status.Text=direct?"הרישום בוטל.":"העורך מותקן. האישור להוספת מדפסת בוטל.";
             } catch(Exception ex){

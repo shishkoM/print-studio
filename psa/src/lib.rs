@@ -1,5 +1,7 @@
 //! WinRT component activated for one Print Support virtual printer workflow.
 //! It has no service, timer, socket, logon hook, or persistent event subscription.
+mod support;
+use windows::Graphics::Printing::PrintSupport::PrintSupportExtensionTriggerDetails;
 use std::ffi::c_void;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicI64, Ordering}};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,7 +26,7 @@ pub unsafe extern "system" fn DllGetActivationFactory(name:*const c_void,out:*mu
     if out.is_null(){return E_POINTER;}
     *out=std::ptr::null_mut();
     let name=std::mem::ManuallyDrop::new(std::mem::transmute::<*const c_void,HSTRING>(name));
-    if &*name!=h!("PrintStudio.Tasks.Workflow"){return CLASS_E_CLASSNOTAVAILABLE;}
+    if &*name!=h!("PrintStudio.Tasks.Workflow") && &*name!=h!("PrintStudio.Tasks.Support"){return CLASS_E_CLASSNOTAVAILABLE;}
     let instance:IActivationFactory=Factory.into();
     *out=instance.into_raw();
     S_OK
@@ -81,7 +83,11 @@ struct Workflow;
 impl IBackgroundTask_Impl for Workflow_Impl{
     fn Run(&self,instance:Ref<'_,IBackgroundTaskInstance>)->Result<()>{
         let task=instance.ok()?;
-        let details=task.TriggerDetails()?.cast::<PrintWorkflowVirtualPrinterTriggerDetails>()?;
+        let trigger=task.TriggerDetails()?;
+        if let Ok(details)=trigger.cast::<PrintSupportExtensionTriggerDetails>() {
+            return support::run(task,details);
+        }
+        let details=trigger.cast::<PrintWorkflowVirtualPrinterTriggerDetails>()?;
         let session=details.VirtualPrinterSession()?;
         let completion=task.GetDeferral()?;
         let once=Arc::new(AtomicBool::new(false));

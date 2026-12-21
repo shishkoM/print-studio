@@ -46,7 +46,7 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
         $path=Join-Path $PWD 'out\queue-test.pdf'
         $doc.PrinterSettings.PrintFileName=$path
         $doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
-        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
+        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5.1',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
         $doc.Print()
         for ($i=0;$i -lt 40 -and !(Test-Path $path);$i++) { Start-Sleep -Milliseconds 500 }
         Start-Sleep -Seconds 2
@@ -59,11 +59,16 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
 }
 try {
     Invoke-StudioTest 'auto'
-    for ($i=0;$i -lt 15 -and !(Get-Printer -Name 'Print Studio 5' -ErrorAction SilentlyContinue);$i++){Start-Sleep -Seconds 1}
+    for ($i=0;$i -lt 25 -and !(Get-Printer -Name 'Print Studio 5' -ErrorAction SilentlyContinue);$i++){Start-Sleep -Seconds 1}
     if (!(Get-Printer -Name 'Print Studio 5' -ErrorAction SilentlyContinue)) {throw 'Registration did not produce a virtual printer'}
-    Write-TestSummary 'PASS - automatic queue registered'
+    $found=Get-Printer -Name 'Print Studio 5' -ErrorAction Stop
+    Write-TestSummary "PASS - automatic queue registered ($($found.DriverName), $($found.PortName))"
 } catch {
     Write-TestSummary 'Automatic mode was not verified. See deployment events in the job log.'
+    Write-Host $_.Exception.Message
+    Get-Printer -ErrorAction SilentlyContinue | Select-Object Name,DriverName,PortName | Format-Table -AutoSize
+    Get-AppxPackage -Name 'Local.PrintStudio5.Preview' -ErrorAction SilentlyContinue | Select-Object Name,Version,Status | Format-List
+    Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 15 -ErrorAction SilentlyContinue | Select-Object Id,Message | Format-List
     Get-WinEvent -LogName 'Microsoft-Windows-AppXDeploymentServer/Operational' -MaxEvents 50 -ErrorAction SilentlyContinue |
        Where-Object Message -Match 'PrintStudio|printSupportVirtualPrinterWorkflow' | Select-Object -First 10 Id,Message | Format-List
     if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) {throw}

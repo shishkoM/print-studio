@@ -7,7 +7,7 @@ crate-type=["cdylib"]
 [dependencies]
 windows-core="0.62.2"
 windows = { version = "=0.62.2", features = [
-"ApplicationModel_Background","Foundation","Graphics_Printing_Workflow","Graphics_Printing_PrintTicket","Storage_Search","Storage_FileProperties","Storage_Streams","Storage","Win32_System_WinRT","Win32_Foundation"
+"ApplicationModel_Background","Foundation","Graphics_Printing_Workflow","Graphics_Printing_PrintSupport","Graphics_Printing_PrintTicket","Storage_Search","Storage_FileProperties","Storage_Streams","Storage","Win32_System_WinRT","Win32_Foundation"
 ]}
 [profile.release]
 lto=true
