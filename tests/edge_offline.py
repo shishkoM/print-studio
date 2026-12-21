@@ -20,6 +20,15 @@ for (const [obj, keys] of [
  [Object, ['hasOwn', 'fromEntries']], [Array.prototype, ['at']]
 ]) for (const key of keys) delete obj[key];
 """
+# Exercise the in-process transport with no native buffer transfer or font APIs.
+LEGACY = CLASSIC + """
+for (const [obj, keys] of [
+ [window, ['Worker','TextDecoder','TextEncoder','FontFace','DOMMatrix','Path2D','ReadableStream','URLSearchParams']],
+ [Document.prototype, ['fonts']], [HTMLCanvasElement.prototype, ['toBlob']],
+ [HTMLImageElement.prototype, ['decode']], [CanvasRenderingContext2D.prototype, ['getTransform','resetTransform']],
+ [ArrayBuffer.prototype, ['transfer','transferToFixedLength']]
+]) for (const key of keys) delete obj[key];
+"""
 CHECK_INK = """canvas => {
  const data = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
  let ink = 0;
@@ -30,10 +39,10 @@ CHECK_INK = """canvas => {
 }"""
 
 
-def check_page(browser, classic):
+def check_page(browser, mode):
     ctx = browser.new_context(offline=True, viewport={"width": 1366, "height": 850})
-    if classic:
-        ctx.add_init_script(CLASSIC)
+    if mode != "native":
+        ctx.add_init_script(LEGACY if mode == "legacy" else CLASSIC)
     page = ctx.new_page()
     page.set_default_timeout(20000)
     errors = []
@@ -87,7 +96,7 @@ def check_page(browser, classic):
     assert canvas.evaluate(CHECK_INK) > 10
     assert not errors, errors
     assert not network, network
-    print("PASS", "classic" if classic else "native", "offline file, ink, duplex export, print bitmap, reading copy")
+    print("PASS", mode, "offline file, ink, duplex export, print bitmap, reading copy")
     ctx.close()
 
 
@@ -105,7 +114,7 @@ if __name__ == "__main__":
         browser = api.chromium.launch(**opts)
         try:
             print("Browser", browser.version)
-            for compatibility in (False, True):
+            for compatibility in ("native", "classic", "legacy"):
                 check_page(browser, compatibility)
         finally:
             browser.close()
