@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://printstudio.invalid/index.html"
-HTML = (ROOT / "studio/Cards-Duplex-A4.html").read_bytes()
+HTML = (ROOT / "studio/PrintStudio.html").read_bytes()
 PDF = (ROOT / "tests/sample.pdf").read_bytes()
 HOST = """
 window.chrome = window.chrome || {};
