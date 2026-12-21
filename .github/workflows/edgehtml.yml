@@ -219,7 +219,12 @@ jobs:
           };
           int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
               winrt::init_apartment(apartment_type::single_threaded);
-              Application::Start([](auto const&){winrt::make<App>();});
+              try {
+                  report(L"Runtime initialized");
+                  Application::Start([](auto const&){winrt::make<App>();});
+              } catch(hresult_error const& e) {
+                  report(L"FAIL activation "+std::to_wstring(e.code().value)+L" "+e.message().c_str());
+              }
               return 0;
           }
           '@ | Set-Content -Encoding Ascii probe.cpp
@@ -255,6 +260,7 @@ jobs:
                   if (Test-Path $log) {
                       $result=Get-Content $log -Raw -Encoding UTF8
                       if ($result -match 'External requests attempted|FAIL ') {break}
+                      if ($i -gt 25 -and $result -notmatch 'Mozilla/') {break}
                   } elseif ($i -gt 28) {break}
               }
               Write-Host $result
