@@ -1,12 +1,12 @@
 /*
-Print Studio 5.5.2, offline Edge build. Only the resulting HTML is needed at runtime.
+Print Studio 5.7.0, offline Edge build. Only the resulting HTML is needed at runtime.
 This rebuilds the compatibility variant from the original file, never from a generated copy.
 Use Node 24 in a clean scratch directory with this script. From the repository, first extract
-the unmodified HTML with git show 54b52dac85cabd98a60471f54110041f924fe162:studio/Cards-Duplex-A4.html > base.html
+the unmodified HTML with git show c81989630955668274fc3789193eb75c773711b8:studio/Cards-Duplex-A4.html > base.html
 (use a byte-preserving shell). In the scratch directory run
 npm install --no-save --ignore-scripts esbuild@0.25.12 acorn@8.15.0 text-encoding@0.7.0 core-js@3.49.0 pako@2.1.0 intersection-observer@0.12.2 web-streams-polyfill@3.3.3 path2d@0.3.5 dialog-polyfill@0.5.6 resize-observer-polyfill@1.5.1 postcss@8.5.6 regexpu-core@6.4.0 pdfjs-dist@5.7.284
 node build-edge.cjs
-Review the generated file and run tests/edge_offline.py and tests/editor.py before distribution.
+Review the generated file and run tests/edge_offline.py, tests/editor.py, tests/PrintPicker.py and tests/workspace.py before distribution.
 */
 'use strict';
 const parts = {
@@ -211,6 +211,17 @@ if(!('open' in document.createElement('details'))){
    head.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();head.click()}}
  })
 }
+// Mirror the states used by the preview toolbar and mobile layout in old engines.
+if(!window.CSS||!CSS.supports||!CSS.supports('selector(:has(*))')){
+ document.documentElement.setAttribute('data-old-layout','');
+ for(const id of ['views','badge','pick','previewContext','lensFrame','loaded','skipProblem','auditResults']){
+   const item=document.getElementById(id);
+   if(!item)continue;
+   const update=()=>document.documentElement.toggleAttribute('data-shown-'+id.toLowerCase(),!item.hidden);
+   new MutationObserver(update).observe(item,{attributes:true,attributeFilter:['hidden']});
+   update()
+ }
+}
 `,
 'renderer.js':String.raw`// Embedded assets are trusted build inputs. Office data is handled separately with strict limits.
 async function inflate(encoded){
@@ -408,6 +419,17 @@ function legacyCSS(s){
  root.walkDecls(d=>{
    const {prop:p,value:v}=d;
    const prev=(prop,value)=>d.cloneBefore({prop,value});
+   if(p==='inset-block'){prev('top',v);prev('bottom',v)}
+   if(/^(padding|margin)-inline-(start|end)$/.test(p))prev(p.split('-')[0]+(p.endsWith('start')?'-right':'-left'),v);
+   if(p==='font-weight'&&/^\d+$/.test(v)&&Number(v)%100)prev(p,String(Math.round(Number(v)/100)*100));
+   if(v.includes('#')&&!v.includes('url(')){
+     const color=v.replace(/#([a-f\d]{8}|[a-f\d]{4})\b/gi,(_,hex)=>{
+       const full=hex.length===4?hex.replace(/./g,x=>x+x):hex;
+       const [r,g,b,a]=full.match(/../g).map(n=>parseInt(n,16));
+       return 'rgba('+[r,g,b,(a/255).toFixed(4)].join(',')+')'
+     });
+     if(color!==v)prev(p,color)
+   }
    if(p==='inset'){const [a,b=a,c=a,l=b]=v.split(' ');for(const [k,val] of Object.entries({top:a,right:b,bottom:c,left:l}))prev(k,val)}
    if(/^border-inline-(start|end)$/.test(p))prev(p.endsWith('start')?'border-right':'border-left',v);
    if(p==='border-block'){prev('border-top',v);prev('border-bottom',v)}
@@ -429,9 +451,28 @@ function legacyCSS(s){
    if(p==='gap')prev('grid-gap',v);
    if(p==='break-after')prev('page-break-after',v==='page'?'always':v)
  });
- return root.toString()+'\n'+read('screen.css');
+ // Expand simple :is() groups in-place and add equivalents for the dynamic
+ // panels. Keep these inside the original media queries and in cascade order.
+ function expand(sel){
+   const m=sel.match(/:is\(([^()]+)\)/);
+   if(!m)return [sel];
+   return m[1].split(',').flatMap(v=>expand(sel.replace(m[0],v.trim())))
+ }
+ root.walkRules(rule=>{
+   if(!/:is\(|:has\(/.test(rule.selector))return;
+   const alt=rule.selectors.flatMap(expand).map(sel=>{
+     const m=sel.match(/:has\(#(\w+)(:not\(\[hidden\]\)|\[hidden\])\)/);
+     if(!m)return sel;
+     const flag='[data-shown-'+m[1].toLowerCase()+']';
+     const state=m[2]==='[hidden]'?'[data-old-layout]:not('+flag+')':flag;
+     return 'html'+state+' '+sel.replace(m[0],'')
+   }).filter(sel=>!sel.includes(':has('));
+   if(alt.length)rule.cloneBefore({selector:alt.join(',')})
+ });
+ return root.toString();
 }
-const start=html.indexOf('<style>')+7, end=html.indexOf('</style>',start);
-const result=(html.slice(0,start)+legacyCSS(html.slice(start,end))+html.slice(end,html.indexOf('<script>')+8)+script+html.slice(html.indexOf('</script>'))).replace(digest(old),digest(script));
+const prefix=html.slice(0,html.indexOf('<script>')+8).replace(/(<style(?: media="screen")?>)([\s\S]*?)<\/style>/g,(_,tag,css)=>
+ tag+legacyCSS(css)+(tag==='<style>'?'\n'+read('screen.css'):'')+'</style>');
+const result=(prefix+script+html.slice(html.indexOf('</script>'))).replace(digest(old),digest(script));
 console.log('PDF.js',version,'script',digest(script),'size',Buffer.byteLength(result));
 f.writeFileSync('Cards-Duplex-A4.html',result);
