@@ -45,9 +45,9 @@ jobs:
       - name: Check desktop integration with the existing offline test
         run: python tests/editor.py
       - name: Print HTML checksum
-        run: Get-FileHash -Algorithm SHA256 studio/Cards-Duplex-A4.html | Format-List
+        run: Get-FileHash -Algorithm SHA256 studio/PrintStudio.html | Format-List
       - uses: actions/upload-artifact@v4
         with:
           name: Print-Studio-Offline-Edge
-          path: studio/Cards-Duplex-A4.html
+          path: studio/PrintStudio.html
           if-no-files-found: error
