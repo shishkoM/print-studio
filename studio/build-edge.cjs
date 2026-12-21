@@ -359,6 +359,11 @@ const compat=pair.map((enc,i)=>{
  const header=code.slice(0,code.indexOf('*/')+2),v=code.match(/pdfjsVersion = ([0-9.]+)/)[1];
  if(version&&version!==v)throw Error('PDF.js pair mismatch');version=v;
  if(!i){
+   // The classic in-process PDF port does not require detaching buffers.
+   // Copy them where postMessage transfer cannot be reproduced synchronously.
+   const copies=code.match(/structuredClone\((\w+),(\w+)\?\{transfer:\2\}:null\)/g);
+   if(!copies||copies.length!==2)throw Error('Unexpected local PDF transport');
+   code=code.replace(/structuredClone\((\w+),(\w+)\?\{transfer:\2\}:null\)/g,'structuredClone($1)');
    const a=code.indexOf('PDFWorker._isSameOrigin(window.location,t)||'),b=code.indexOf('new MessageHandler("main","worker",e)',a);
    if(a===-1||b===-1)throw Error('unrecognized worker bootstrap');
    code=code.slice(0,a)+'if(!t.startsWith("blob:"))throw Error("Local worker required");const e=new Worker(t),i='+code.slice(b);
