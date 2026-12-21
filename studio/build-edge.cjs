@@ -133,7 +133,7 @@ sample.style.cssText='display:flex;position:absolute;top:-1000px;visibility:hidd
 sample.append(document.createElement('div'),document.createElement('div'));document.body.appendChild(sample);
 if(sample.scrollHeight!==1)document.documentElement.classList.add('legacy-spacing');
 sample.parentNode.removeChild(sample);
-if(!window.Path2D){const path=require('path2d');window.Path2D=path.Path2D;path.applyPath2DToCanvasRenderingContext(CanvasRenderingContext2D)}
+if(!window.Path2D||typeof window.Path2D.prototype.addPath!=='function'){const path=require('path2d');window.Path2D=path.Path2D;path.applyPath2DToCanvasRenderingContext(CanvasRenderingContext2D)}
 if(!window.DOMMatrix){
  window.DOMMatrix=class {
    constructor(m=[1,0,0,1,0,0]){this.assign(m)}
@@ -401,6 +401,9 @@ swap('async function inflate(encoded)','async function forPDF(',read('renderer.j
 swap("   const stream=new Blob([encoded]).stream().pipeThrough(new DecompressionStream('deflate-raw'))","\n }\n async function xml(name)",'   return unpackOffice(encoded,out)');
 app=app.replaceAll(':not(section,form)',':not(section):not(form)');
 app=app.replace("t.style.aspectRatio=current.g.W+'/'+current.g.H;","$&t.style.setProperty('--thumb-height',100*current.g.H/current.g.W+'%');");
+// EdgeHTML uses the original MediaQueryList listener API.
+app=app.replace("matchMedia('(max-width:765px)').addEventListener('change',railUpdate);",
+ "const railQuery=matchMedia('(max-width:765px)');if(railQuery.addEventListener)railQuery.addEventListener('change',railUpdate);else railQuery.addListener(railUpdate);");
 // Use the native offline Save dialog on EdgeHTML when the download attribute is unreliable.
 app=app.replace("url=URL.createObjectURL(new Blob([json],{type:'application/json'}))","file=new Blob([json],{type:'application/json'}),url=URL.createObjectURL(file)")
  .replace("'.json';a.click();","'.json';if(navigator.msSaveOrOpenBlob)navigator.msSaveOrOpenBlob(file,a.download);else a.click();")
