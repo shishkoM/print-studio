@@ -224,7 +224,7 @@ jobs:
           '@ | Set-Content -Encoding Ascii probe.cpp
           $vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'Common7\Tools\VsDevCmd.bat' | Select-Object -First 1
           $make=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
-          $cmd='call "'+$vs+'" -no_logo -arch=amd64 && cl /nologo /std:c++17 /EHsc /bigobj /MT /DWINAPI_FAMILY=WINAPI_FAMILY_APP probe.cpp /link /appcontainer /subsystem:windows WindowsApp.lib'
+          $cmd='call "'+$vs+'" -no_logo -arch=amd64 && cl /nologo /std:c++20 /EHsc /bigobj /MT /DWINAPI_FAMILY=WINAPI_FAMILY_APP probe.cpp /link /appcontainer /subsystem:windows WindowsApp.lib'
           & cmd.exe /d /c $cmd
           if ($LASTEXITCODE) {throw 'UWP probe compilation failed'}
           Move-Item probe.exe "$dir\probe.exe"
