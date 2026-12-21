@@ -30,8 +30,8 @@ namespace PrintStudio {
    List<byte[]> images=new List<byte[]>();
    public Window(Workbench app,string pending){
       this.app=app;job=pending;
-      Text="Print Studio 5.5.2  |  סטודיו להדפסה";
-      if(job!=null)Text="Print Studio 5.5.2    |    "+Incoming.Label(job);
+      Text="Print Studio 5.6.0  |  סטודיו להדפסה";
+      if(job!=null)Text="Print Studio 5.6.0    |    "+Incoming.Label(job);
       Width=1350;Height=870;MinimumSize=new Size(770,590);StartPosition=FormStartPosition.CenterScreen;WindowState=FormWindowState.Maximized;
       Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
       view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};

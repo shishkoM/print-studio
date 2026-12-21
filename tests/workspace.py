@@ -68,6 +68,7 @@ class Workspace(unittest.TestCase):
                     self.assertGreaterEqual(box["x"], -1, selector)
                     self.assertLessEqual(box["x"] + box["width"], width + 1, selector)
                 if width < 766:
+                    self.assertGreaterEqual(p.locator("#scope").bounding_box()["width"], 100)
                     p.click("#toolsToggle")
                     p.click("#editPages")
                     expect(p.locator("#organizer")).to_be_visible()
@@ -244,6 +245,48 @@ class Workspace(unittest.TestCase):
         p.click("#applyPages")
         self.assertEqual(self.export(), [["2"], ["1"], ["3"], ["4"]])
 
+    def test_odd_pair_recovery_and_advanced_tools(self):
+        p = self.p
+        self.load(3)
+        p.click("[data-format=card]")
+        expect(p.locator("#export")).to_be_disabled()
+        p.click("#fixIssue")
+        expect(p.locator("#allowBlank")).to_be_focused()
+        p.check("#allowBlank")
+        expect(p.locator("#export")).to_be_enabled()
+        self.assertEqual(self.export(), [["1", "3"], ["2"]])
+        p.click("#reset")
+        for control, dialog in (("scanAll", "auditBox"), ("tuneButton", "adjustBox"),
+                                ("splitCards", "sliceBox"), ("openRegions", "region"),
+                                ("seePages", "visualPages"), ("chooseOutput", "sheetGallery")):
+            with self.subTest(control=control):
+                p.click("#" + control)
+                expect(p.locator("#" + dialog)).to_be_visible()
+                p.keyboard.press("Escape")
+                expect(p.locator("#" + dialog)).to_be_hidden()
+                expect(p.locator("#total")).to_have_text("3")
+
+    def test_color_export_and_visual_range(self):
+        p = self.p
+        self.load()
+        p.click("#seePages")
+        p.click("#visualGrid [data-n='1']")
+        p.click("#visualGrid [data-n='3']", modifiers=["Shift"])
+        p.click("#useGallery")
+        self.assertEqual(self.export(), [["2"], ["3"], ["4"]])
+        p.select_option("#scope", "one")
+        p.click("[data-color=gray]")
+        p.select_option("#qdpi", "150")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=raster]")).to_be_visible()
+        p.click("#preDone")
+        with p.expect_download(timeout=30000) as saved:
+            p.click("#export")
+        with fitz.open(stream=saved.value.path().read_bytes(), filetype="pdf") as doc:
+            self.assertEqual(len(doc), 1)
+            self.assertTrue(doc[0].get_images())
+            self.assertFalse(doc[0].get_text().strip())
+
     def test_print_trial_copies_and_real_file(self):
         p = self.p
         p.goto((ROOT / "studio/Cards-Duplex-A4.html").as_uri())
@@ -251,15 +294,18 @@ class Workspace(unittest.TestCase):
         self.load(2)
         p.evaluate("""() => {
             window.printed = [];
-            window.print = () => printed.push(Array.from(document.querySelectorAll('#printArea img'),
-                img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0))
+            window.print = () => {
+                printed.push(Array.from(document.querySelectorAll('#printArea img'),
+                    img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0));
+                document.body.dataset.prints = printed.length;
+            }
         }""")
         p.select_option("#qdpi", "150")
         p.fill("#qcopies", "2")
         p.click("#trial")
-        p.wait_for_function("printed.length===1", timeout=30000)
+        expect(p.locator("body")).to_have_attribute("data-prints", "1", timeout=30000)
         p.keyboard.press("Control+p")
-        p.wait_for_function("printed.length===2", timeout=30000)
+        expect(p.locator("body")).to_have_attribute("data-prints", "2", timeout=30000)
         self.assertEqual(p.evaluate("printed"), [[True], [True] * 4])
         p.emulate_media(media="print")
         expect(p.locator("#app")).to_be_hidden()

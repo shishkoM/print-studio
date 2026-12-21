@@ -8,7 +8,17 @@ permissions:
   contents: read
 jobs:
   chromium:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            browser: chrome
+          - os: windows-2025
+            browser: edge
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -18,9 +28,20 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser test dependencies
+        run: python -m pip install playwright==1.56.0 pymupdf==1.26.6
+      - name: Locate Chrome
+        if: runner.os == 'Linux'
         run: |
-          python -m pip install playwright==1.56.0 pymupdf==1.26.6
-          echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          chrome="$(command -v google-chrome)"
+          echo "CHROMIUM=$chrome" >> "$GITHUB_ENV"
+      - name: Locate Edge
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$edge) { throw 'Microsoft Edge is missing' }
+          "CHROMIUM=$edge" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Workspace, preflight and PDF output
         run: python tests/workspace.py
       - name: Import, conversion, sheet selection and exported PDF
@@ -34,7 +55,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: editor-screens
+          name: editor-screens-${{ matrix.browser }}
           path: |
             picker.png
             out/screens/*.png
