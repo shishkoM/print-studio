@@ -72,7 +72,24 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
             if (!$content.StartsWith('%PDF-') -or !$content.Contains('%%EOF')) { throw 'Incomplete picker output.' }
             Write-TestSummary 'PASS - Studio picker destination, rejected input queues, unchanged Windows default and actual PDF output'
         } finally { Remove-Printer -Name $name }
-    } finally { Remove-PrinterPort -Name $outputPath }
+    } finally {
+        # The spooler can still be releasing the queue or have removed its
+        # file port already. Only touch the exact port created by this test.
+        for ($attempt=0; $attempt -lt 12; $attempt++) {
+            $testPort = Get-PrinterPort | Where-Object { $_.Name -eq $outputPath }
+            if (!$testPort) { break }
+            try {
+                Remove-PrinterPort -InputObject $testPort -ErrorAction Stop
+                break
+            } catch {
+                if ($attempt -eq 11) {
+                    if (Get-PrinterPort | Where-Object { $_.Name -eq $outputPath }) { throw }
+                    break
+                }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
 } else {
     Write-TestSummary 'SKIPPED - server image lacks the Microsoft Print To PDF driver or PORTPROMPT port'
     Write-Warning 'Virtual printer creation was not verified.'
