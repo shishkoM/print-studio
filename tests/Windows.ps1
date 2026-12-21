@@ -46,7 +46,7 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
         $path=Join-Path $PWD 'out\queue-test.pdf'
         $doc.PrinterSettings.PrintFileName=$path
         $doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
-        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5.2',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
+        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.7.0',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
         $doc.Print()
         for ($i=0;$i -lt 40 -and !(Test-Path $path);$i++) { Start-Sleep -Milliseconds 500 }
         Start-Sleep -Seconds 2
