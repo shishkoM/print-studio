@@ -218,7 +218,7 @@ jobs:
               }
           };
           int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
-              winrt::init_apartment(apartment_type::single_threaded);
+              winrt::init_apartment(apartment_type::multi_threaded);
               try {
                   report(L"Runtime initialized");
                   Application::Start([](auto const&){winrt::make<App>();});
