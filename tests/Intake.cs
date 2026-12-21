@@ -24,6 +24,7 @@ public static class Intake {
       File.WriteAllBytes(Path.Combine(source,"incomplete.pdf"),data);
       if(ManualJobs.Import(source,target)!=1)throw new Exception("retry");
       Console.WriteLine("PASS: 250 PDF jobs, Hebrew names, partial file retry, stable receipts, preserved sources");
+      OfficeChecks.Run(root);
       return 0;
     } finally {Directory.Delete(root,true);}
   }

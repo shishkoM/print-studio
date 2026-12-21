@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Intake.cs" />
+    <Compile Include="OfficeChecks.cs" />
+    <Compile Include="../desktop/OfficeConvert.cs" />
     <Compile Include="../desktop/ManualJobs.cs" />
   </ItemGroup>
 </Project>

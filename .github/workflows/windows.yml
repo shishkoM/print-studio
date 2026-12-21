@@ -40,3 +40,5 @@ jobs:
             out/PrintStudio-Setup.exe
             out/SHA256SUMS.txt
             out/PrintStudio5.msix
+            out/Portable/
+            out/Cards-Duplex-A4.html

@@ -29,8 +29,8 @@ namespace PrintStudio {
    List<byte[]> images=new List<byte[]>();
    public Window(Workbench app,string pending){
       this.app=app;job=pending;
-      Text="Print Studio 5.4  |  סטודיו להדפסה";
-      if(job!=null)Text="Print Studio 5.4    |    "+Incoming.Label(job);
+      Text="Print Studio 5.5  |  סטודיו להדפסה";
+      if(job!=null)Text="Print Studio 5.5    |    "+Incoming.Label(job);
       Width=1350;Height=870;MinimumSize=new Size(770,590);StartPosition=FormStartPosition.CenterScreen;WindowState=FormWindowState.Maximized;
       Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
       view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};
@@ -43,7 +43,7 @@ namespace PrintStudio {
          if(reply==DialogResult.Cancel)e.Cancel=true;
          if(reply==DialogResult.Yes)try{File.Delete(job);}catch(Exception ex){e.Cancel=true;Studio.Alert(ex.Message);}
       };
-      FormClosed+=(s,e)=>{ResetPrint();view.Dispose();};
+      FormClosed+=(s,e)=>{CancelConvert();ResetPrint();view.Dispose();};
    }
    async void Start(object sender,EventArgs e){
      try{
@@ -87,6 +87,7 @@ namespace PrintStudio {
         web.WebMessageReceived+=(s,a)=>{
           if(a.Source!=Address||web.Source!=Address)return;
           string msg;try{msg=a.TryGetWebMessageAsString();}catch{return;}
+          if(msg!=null&&msg.StartsWith("convert|",StringComparison.Ordinal)){NativeFile(a,msg);return;}
           if(msg!=null)BeginInvoke(new Action(()=>Dispatch(msg)));
         };
         web.Navigate(Address);
@@ -130,6 +131,8 @@ namespace PrintStudio {
    async void Dispatch(string msg){
      if(IsDisposed||view.CoreWebView2==null||view.CoreWebView2.Source!=Address)return;
      try{
+       if(msg=="engines"){Send("engines|"+OfficeConvert.Engines());return;}
+       if(convertId!=null&&msg=="convertStop|"+convertId){CancelConvert();return;}
        if(msg=="ready"){everReady=true;UpdateTarget();await Deliver();return;}
        if(msg=="received"&&job!=null&&everSent){
           received=true;

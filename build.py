@@ -54,6 +54,15 @@ files={p.name:p.read_bytes() for p in [editor,*dlls,wv/'runtimes/win-x64/native/
 files['PrintWorkflow.dll']=workflow.read_bytes()
 for n in ('LICENSE.txt','NOTICE.txt'): files['WebView2-'+n]=(wv/n).read_bytes()
 for n,size in [('Icon',44),('Logo',50),('Tile',150)]:files['Assets/'+n+'.png']=icon(size)
+# The standalone editor uses exactly the same files as the installed editor.
+portable=out/'Portable'
+portable.mkdir(exist_ok=True)
+portable_files=[]
+for name in ('PrintStudio.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core.dll',
+             'Microsoft.Web.WebView2.WinForms.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'):
+    (portable/name).write_bytes(files[name])
+    portable_files.append(portable/name)
+shutil.copyfile('studio/Cards-Duplex-A4.html',out/'Cards-Duplex-A4.html')
 files['AppxManifest.xml']=P('psa/AppxManifest.xml').read_bytes()
 mf=ET.fromstring(files['AppxManifest.xml'])
 ns={'m':'http://schemas.microsoft.com/appx/manifest/foundation/windows10','p':'http://schemas.microsoft.com/appx/manifest/printsupport/windows10/2'}
@@ -109,4 +118,4 @@ for exe in [editor,setup]:
     print('Windows GUI',exe,sha(b))
 assert data in setup.read_bytes()
 assert P('studio/Cards-Duplex-A4.html').read_bytes() in editor.read_bytes()
-(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.name+'\n' for p in (setup,msix)))
+(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,out/'Cards-Duplex-A4.html',*portable_files)))

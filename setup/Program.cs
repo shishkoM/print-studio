@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using System.Runtime.CompilerServices;
 using Microsoft.Win32;
 
-[assembly:AssemblyVersion("5.4.0.0")]
+[assembly:AssemblyVersion("5.5.0.0")]
 [assembly:AssemblyTitle("Print Studio Setup")]
 [assembly:AssemblyDescription("Print Studio • Windows x64")]
 namespace PrintStudio.Setup {
