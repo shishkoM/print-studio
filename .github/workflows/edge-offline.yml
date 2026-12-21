@@ -1,0 +1,43 @@
+name: Offline Edge HTML
+on:
+  push:
+    branches: [edge-offline]
+    paths:
+      - 'studio/**'
+      - 'tests/edge_offline.py'
+      - '.github/workflows/edge-offline.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  edge:
+    if: github.ref == 'refs/heads/edge-offline'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install playwright==1.56.0 pymupdf==1.26.6
+      - name: Locate Microsoft Edge on the Windows runner
+        shell: pwsh
+        run: |
+          $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$edge) { throw 'Microsoft Edge is missing' }
+          Write-Host "Testing Microsoft Edge $((Get-Item -LiteralPath $edge).VersionInfo.ProductVersion)"
+          "CHROMIUM=$edge" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Verify the standalone local file and both PDF rendering paths offline
+        run: python tests/edge_offline.py
+      - name: Check desktop integration with the existing offline test
+        run: python tests/editor.py
+      - name: Print HTML checksum
+        run: Get-FileHash -Algorithm SHA256 studio/Cards-Duplex-A4.html | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Print-Studio-Offline-Edge
+          path: studio/Cards-Duplex-A4.html
+          if-no-files-found: error
