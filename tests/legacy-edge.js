@@ -36,6 +36,38 @@
             }catch(e){clearInterval(t);fail(e.message+" "+(e.stack||"").slice(0,135))}
         },250)
     }
+    function click(selector){document.querySelector(selector).click()}
+    function count(selector){return document.querySelectorAll(selector).length}
+    function checkLayouts(){
+        click("[data-format=book]");
+        id("showLayout").click();
+        wait("book cover",function(){return count(".cellProof[data-page='1'] canvas")===1},function(){
+            id("itemNext").click();
+            wait("book spread",function(){
+                var c=document.querySelectorAll(".cellProof");
+                return c.length===2&&c[0].getAttribute("data-page")==="3"&&c[1].getAttribute("data-page")==="2"&&count(".cellProof canvas")===2
+            },function(){
+                click("[data-format=card]");
+                id("showLayout").click();
+                wait("paired card",function(){
+                    return count(".cellProof[data-side=front][data-page='1'] canvas")&&count(".cellProof[data-side=back][data-page='2'] canvas")
+                },function(){
+                    click("[data-format=poster]");
+                    id("showSource").click();
+                    wait("poster map",function(){
+                        return count(".mapCell")===4&&count(".overlapBand")===2&&ink(document.querySelector("#lensBoard > canvas"))>5
+                    },function(){
+                        id("showLayout").click();
+                        wait("poster tiles",function(){return count(".tilePiece canvas")===4},function(){
+                            var x=document.querySelectorAll(".tilePiece");
+                            if(x[0].getBoundingClientRect().left>=x[1].getBoundingClientRect().left||x[0].getBoundingClientRect().top>=x[2].getBoundingClientRect().top)throw Error("incorrect poster geometry");
+                            note("PASS preview, import, duplex, 4-page PDF, editor, print raster "+prints[0]+", booklet, card, poster map and tiles");done=true;
+                        })
+                    })
+                })
+            })
+        })
+    }
     function front(){return id("shade").hidden&&ink(document.querySelector("#frontCanvas canvas"))>80}
     window.addEventListener("load",function(){
         wait("embedded preview",front,function(){
@@ -72,7 +104,7 @@
                                 id("trial").click();
                                 wait("print",function(){return prints.length>0},function(){
                                     if(prints[0]<5)throw Error("blank print");
-                                    note("PASS preview, import, duplex, 4-page PDF, editor, print raster "+prints[0]);done=true;
+                                    setTimeout(checkLayouts,500);
                                 })
                             })
                         }).catch(function(e){fail(e.message)})
