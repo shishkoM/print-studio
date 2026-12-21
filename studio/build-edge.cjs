@@ -65,6 +65,13 @@ if(Symbol.asyncIterator&&!ReadableStream.prototype[Symbol.asyncIterator]){
 // Install buffer transfer before the main-thread clone helper to avoid double transfer.
 require('core-js/modules/es.array-buffer.transfer');
 require('core-js/modules/es.array-buffer.transfer-to-fixed-length');
+// Supply the URL parser in older WebViews before PDF.js tests URLSearchParams.
+require('core-js/modules/web.dom-exception.constructor');
+if(!self.URLSearchParams)require('core-js/modules/web.url');
+require('core-js/modules/es.object.entries');
+require('core-js/modules/es.object.values');
+require('core-js/modules/es.string.pad-start');
+require('core-js/modules/es.string.pad-end');
 `,
 'screen.js':String.raw`if (typeof window.structuredClone!=="function")require("core-js/modules/web.structured-clone");
 // Native feature checks also cover embedded or offline installations with a mix of API versions.
@@ -190,6 +197,20 @@ if(!proto.getTransform){
    }})
  }
 }
+// Native keyboard focus and expand/collapse for the three disclosure panels.
+if(!('open' in document.createElement('details'))){
+ document.querySelectorAll('details').forEach(box=>{
+   const head=box.querySelector('summary');
+   if(!head)return;
+   head.setAttribute('role','button');head.tabIndex=0;
+   Object.defineProperty(box,'open',{get(){return this.hasAttribute('open')},set(value){
+     this.toggleAttribute('open',!!value);head.setAttribute('aria-expanded',String(!!value))
+   }});
+   box.open=box.open;
+   head.onclick=()=>{box.open=!box.open};
+   head.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();head.click()}}
+ })
+}
 `,
 'renderer.js':String.raw`// Embedded assets are trusted build inputs. Office data is handled separately with strict limits.
 async function inflate(encoded){
@@ -301,6 +322,9 @@ async function renderer(){
 @supports not (display:grid){.legacy-dialog #settings{overflow-y:scroll}}
 @supports not (position:sticky){.legacy-dialog .modalFoot{flex-shrink:0}}
 @media print{.legacy-dialog dialog,.legacy-dialog .backdrop,.legacy-dialog ._dialog_overlay{display:none!important}}
+.legacy-dialog details,.legacy-dialog summary{display:block}
+.legacy-dialog details:not([open])>:not(summary){display:none}
+.legacy-dialog summary{cursor:pointer}
 `,
 };
 function decoders(version){
