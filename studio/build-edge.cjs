@@ -478,4 +478,4 @@ const prefix=html.slice(0,html.indexOf('<script>')+8).replace(/(<style(?: media=
  tag+legacyCSS(css)+(tag==='<style>'?'\n'+read('screen.css'):'')+'</style>');
 const result=(prefix+script+html.slice(html.indexOf('</script>'))).replace(digest(old),digest(script));
 console.log('PDF.js',version,'script',digest(script),'size',Buffer.byteLength(result));
-f.writeFileSync('Cards-Duplex-A4.html',result);
+f.writeFileSync('PrintStudio.html',result);
