@@ -531,7 +531,7 @@ class Workspace(unittest.TestCase):
 
     def test_print_trial_copies_and_real_file(self):
         p = self.p
-        p.goto((ROOT / "studio/Cards-Duplex-A4.html").as_uri())
+        p.goto((ROOT / "studio/PrintStudio.html").as_uri())
         expect(p.locator("#frontCanvas canvas")).to_be_visible()
         self.load(2)
         p.evaluate("""() => {
