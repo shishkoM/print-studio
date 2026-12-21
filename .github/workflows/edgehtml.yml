@@ -8,7 +8,7 @@ on:
       - 'tests/legacy-edge.js'
       - 'tests/sample.pdf'
       - 'studio/build-edge.cjs'
-      - 'studio/Cards-Duplex-A4.html'
+      - 'studio/PrintStudio.html'
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
         run: |
           @'
           const fs=require('fs'),z=require('zlib');
-          const html=fs.readFileSync('studio/Cards-Duplex-A4.html','utf8');
+          const html=fs.readFileSync('studio/PrintStudio.html','utf8');
           const js=html.split('<script>')[1].split('</script>')[0];
           fs.writeFileSync('editor.js',js);
           const pair=JSON.parse(js.match(/compatiblePair\s*=\s*(\["H4sI[^\]]+\])/)[1]);
@@ -109,7 +109,7 @@ jobs:
           Get-AppxPackage '*Win32WebViewHost*' | Select-Object Name,Status
           $dir=New-Item "$env:RUNNER_TEMP\StudioEdgeProbe" -ItemType Directory
           $utf8=New-Object Text.UTF8Encoding($false)
-          $html=[IO.File]::ReadAllText("$PWD\studio\Cards-Duplex-A4.html").Replace("`r`n","`n")
+          $html=[IO.File]::ReadAllText("$PWD\studio\PrintStudio.html").Replace("`r`n","`n")
           $js=[IO.File]::ReadAllText("$PWD\tests\legacy-edge.js").Replace("`r`n","`n").Replace('__SAMPLE__',[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\tests\sample.pdf")))
           $sha=[Security.Cryptography.SHA256]::Create()
           $hash=[Convert]::ToBase64String($sha.ComputeHash($utf8.GetBytes($js)))
