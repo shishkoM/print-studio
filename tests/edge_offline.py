@@ -118,3 +118,35 @@ if __name__ == "__main__":
                 check_page(browser, compatibility)
         finally:
             browser.close()
+
+    # Reuse the upstream 5.7.0 assertions on a real local file with the
+    # fallback renderer and no network. This exercises the new previews too.
+    import unittest
+    from workspace import Workspace
+
+    class OfflineWorkspace(Workspace):
+        def setUp(self):
+            self.errors = []
+            self.external = []
+            page = self.browser.new_page(offline=True, viewport={"width": 1440, "height": 900})
+            self.addCleanup(page.close)
+            self.p = page
+            page.set_default_timeout(15000)
+            page.on("pageerror", lambda e: self.errors.append(str(e)))
+            page.on("request", lambda r: self.external.append(r.url[:140])
+                    if r.url.startswith(("http:", "https:")) else None)
+            page.add_init_script(LEGACY)
+            page.goto(PAGE.as_uri())
+            self.assertFalse(page.evaluate("navigator.onLine"))
+            expect(page.locator("#frontCanvas canvas")).to_be_visible()
+
+        def tearDown(self):
+            super().tearDown()
+            self.assertEqual(self.external, [])
+
+        def shot(self, name):
+            super().shot("legacy-" + name)
+
+    tests = unittest.defaultTestLoader.loadTestsFromTestCase(OfflineWorkspace)
+    if not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful():
+        raise SystemExit(1)
