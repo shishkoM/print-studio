@@ -1,0 +1,52 @@
+name: EdgeHTML offline
+on:
+  push:
+    branches: [edge-offline]
+    paths:
+      - '.github/workflows/edgehtml.yml'
+      - 'tests/LegacyEdge.cs'
+      - 'tests/legacy-edge.js'
+      - 'studio/Cards-Duplex-A4.html'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  webview:
+    if: github.ref == 'refs/heads/edge-offline'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and exercise the built-in legacy HTML engine
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach ($name in 'edgehtml.dll','Chakra.dll','Windows.Web.dll','Windows.UI.Xaml.dll') {
+            $item = Get-Item "$env:windir\System32\$name" -ErrorAction SilentlyContinue
+            Write-Host $name $item.VersionInfo.FileVersion
+          }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'MSBuild\Current\Bin\Roslyn\csc.exe' | Select-Object -First 1
+          if (!$vs) { $vs="$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" }
+          $meta=(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata\10.0.*\Windows.winmd" | Sort-Object FullName | Select-Object -Last 1).FullName
+          $net="${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          $rt=[Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime').Location
+          Write-Host $vs $meta $rt
+          $refs=@("mscorlib","System","System.Core","System.Drawing","System.Windows.Forms","Facades\System.Runtime","Facades\System.Runtime.InteropServices.WindowsRuntime","Facades\System.ObjectModel","Facades\netstandard") | ForEach-Object { "/r:$net\$_.dll" }
+          & $vs /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
+          if ($LASTEXITCODE) { throw 'C# test build failed' }
+          $pass=$false
+          foreach ($mode in 'process','xaml'){
+            Write-Host "Testing EdgeHTML with $mode"
+            $p=Start-Process -FilePath .\LegacyEdge.exe -ArgumentList $mode,'studio\Cards-Duplex-A4.html' -NoNewWindow -PassThru
+            if (!$p.WaitForExit(105000)){ $p.Kill(); Write-Warning "Timeout"; continue }
+            Write-Host "Exit" $p.ExitCode
+            if ($p.ExitCode -eq 0){$pass=$true;break}
+          }
+          if (!$pass) { throw 'No passing EdgeHTML session' }
+          exit 0
