@@ -1,0 +1,108 @@
+name: Windows automatic print diagnostics
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/print-path.yml']
+permissions:
+  contents: read
+jobs:
+  local-print:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        port: [LPR, RAW, FILE]
+    steps:
+      - name: Print without a filename through the Windows PDF driver
+        shell: powershell
+        env:
+          MODE: ${{ matrix.port }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $name="Print Studio Test $env:MODE"
+          $number=25891
+          $port="PrintStudioTest_$env:MODE"
+          $dest=Join-Path $env:RUNNER_TEMP 'Probe.pdf'
+          if (!(Get-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name 'Microsoft Print To PDF' }
+          if ($env:MODE -eq 'FILE') {
+            $port=$dest
+            Add-PrinterPort -Name $port
+          } else {
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$number)
+            $listener.Start()
+            $v=([WMIClass]'Win32_TCPIPPrinterPort').CreateInstance()
+            $v.Name=$port
+            $v.HostAddress='127.0.0.1'
+            $v.Protocol=1
+            if ($env:MODE -eq 'LPR') { $v.Protocol=2; $v.Queue='PrintStudio'; $v.ByteCount=$true }
+            $v.PortNumber=$number
+            $v.SNMPEnabled=$false
+            $v.Put() | Out-Null
+            Get-CimInstance Win32_TCPIPPrinterPort | Where-Object Name -eq $port | Format-List Name,HostAddress,Protocol,Queue,PortNumber,ByteCount
+          }
+          Add-Printer -Name $name -DriverName 'Microsoft Print To PDF' -PortName $port
+          $job=Start-Job -ArgumentList $name -ScriptBlock {
+            param($n)
+            $ErrorActionPreference='Stop'
+            Add-Type -AssemblyName System.Drawing
+            $d=New-Object System.Drawing.Printing.PrintDocument
+            $d.PrinterSettings.PrinterName=$n
+            $d.PrintController=New-Object System.Drawing.Printing.StandardPrintController
+            $d.add_PrintPage({param($sender,$e) $e.Graphics.DrawString('Automatic PDF',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,30,30)})
+            $d.Print()
+            $d.Dispose()
+            'Print returned'
+          }
+          function Read-Command($s) {
+            $line=''
+            for ($i=0;$i -lt 1024;$i++) {
+              $b=$s.ReadByte()
+              if ($b -eq -1 -or $b -eq 10){return $line}
+              $line += [char]$b
+            }
+            throw 'Bad LPR command'
+          }
+          $deadline=(Get-Date).AddSeconds(45)
+          while ((Get-Date) -lt $deadline) {
+            if ((Test-Path $dest) -and (Get-Item $dest).Length -gt 100){break}
+            if ($listener -and $listener.Pending()) {
+              $client=$listener.AcceptTcpClient()
+              $stream=$client.GetStream()
+              $stream.ReadTimeout=10000
+              try {
+                Get-NetTCPConnection -LocalPort $client.Client.RemoteEndPoint.Port -RemotePort $number -ErrorAction SilentlyContinue | ForEach-Object { (Get-Process -Id $_.OwningProcess).Name }
+                if ($env:MODE -eq 'RAW'){
+                  $file=[IO.File]::Create($dest)
+                  try { $stream.CopyTo($file) } finally { $file.Dispose() }
+                } else {
+                  $request=Read-Command $stream
+                  if (!$request) {continue}
+                  Write-Host "Queue request $request"
+                  $stream.WriteByte(0)
+                  foreach ($idx in (1,2)){
+                    $line=Read-Command $stream
+                    if (!$line){break}
+                    $kind=[int]$line[0]
+                    $length=[int]$line.Substring(1).Split(' ')[0]
+                    Write-Host "Frame $kind length $length"
+                    if($length -lt 1 -or $length -gt 4000000){throw 'Unexpected frame size'}
+                    $stream.WriteByte(0)
+                    $reader=New-Object IO.BinaryReader($stream)
+                    $bytes=$reader.ReadBytes($length)
+                    if ($stream.ReadByte() -ne 0){throw 'Missing trailer'}
+                    if($kind -eq 3){[IO.File]::WriteAllBytes($dest,$bytes)}
+                    $stream.WriteByte(0)
+                  }
+                }
+              } finally { $client.Dispose() }
+            } else { Start-Sleep -Milliseconds 200 }
+          }
+          Receive-Job $job
+          Get-PrintJob -PrinterName $name | Select-Object Id,JobStatus,Size
+          if (!(Test-Path $dest)) {throw 'No document received'}
+          $raw=[IO.File]::ReadAllBytes($dest)
+          $str=[Text.Encoding]::ASCII.GetString($raw)
+          Write-Host "Received $($raw.Length) bytes, PDF at $($str.IndexOf('%PDF-')), EOF at $($str.LastIndexOf('%%EOF'))"
+          if (!$str.StartsWith('%PDF-') -or !$str.Contains('%%EOF')){throw 'Not a complete PDF'}
+          Write-Host "PASS - $env:MODE no PrintToFile and no filename"
