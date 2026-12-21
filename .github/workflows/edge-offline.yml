@@ -5,6 +5,10 @@ on:
     paths:
       - 'studio/**'
       - 'tests/edge_offline.py'
+      - 'tests/workspace.py'
+      - 'tests/editor.py'
+      - 'tests/PrintPicker.py'
+      - 'tests/sample.pdf'
       - '.github/workflows/edge-offline.yml'
   workflow_dispatch:
 permissions:
@@ -13,12 +17,14 @@ jobs:
   edge:
     if: github.ref == 'refs/heads/edge-offline'
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 14
+    env:
+      PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install test dependencies
@@ -30,8 +36,12 @@ jobs:
           if (!$edge) { throw 'Microsoft Edge is missing' }
           Write-Host "Testing Microsoft Edge $((Get-Item -LiteralPath $edge).VersionInfo.ProductVersion)"
           "CHROMIUM=$edge" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Verify the standalone local file and both PDF rendering paths offline
+      - name: Verify the standalone file, offline fallbacks and all workspace features
         run: python tests/edge_offline.py
+      - name: Test 5.7.0 previews and PDF output on the native rendering path
+        run: python tests/workspace.py
+      - name: Check the simulated Windows printer picker and print settings offline
+        run: python tests/PrintPicker.py
       - name: Check desktop integration with the existing offline test
         run: python tests/editor.py
       - name: Print HTML checksum
