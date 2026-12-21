@@ -110,3 +110,159 @@ jobs:
           if ($out -match 'Browser .*Edge/'){throw 'EdgeHTML rendering test failed'}
           Write-Host '::warning::Desktop EdgeHTML unavailable. No legacy UI result on this server.'
           exit 0
+  edgehtml:
+    if: github.ref == 'refs/heads/edge-offline'
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test the offline UI inside a network-isolated UWP WebView
+        shell: powershell
+        run: |
+          # Run in a temporary AppContainer without any network capability.
+          $ErrorActionPreference='Stop'
+          Write-Host 'Windows session' (Get-Process -Id $PID).SessionId 'interactive' ([Environment]::UserInteractive)
+          foreach ($name in 'wwahost.exe','edgehtml.dll','Chakra.dll') {
+              $item=Get-Item "$env:windir\System32\$name" -ErrorAction SilentlyContinue
+              Write-Host $name $item.VersionInfo.FileVersion
+          }
+          Get-AppxPackage '*Win32WebViewHost*' | Select-Object Name,Status
+          $dir=New-Item "$env:RUNNER_TEMP\StudioEdgeProbe" -ItemType Directory
+          $utf8=New-Object Text.UTF8Encoding($false)
+          $html=[IO.File]::ReadAllText("$PWD\studio\Cards-Duplex-A4.html").Replace("`r`n","`n")
+          $js=[IO.File]::ReadAllText("$PWD\tests\legacy-edge.js").Replace("`r`n","`n").Replace('__SAMPLE__',[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\tests\sample.pdf")))
+          $sha=[Security.Cryptography.SHA256]::Create()
+          $hash=[Convert]::ToBase64String($sha.ComputeHash($utf8.GetBytes($js)))
+          Write-Host 'HTML SHA256' ([BitConverter]::ToString($sha.ComputeHash($utf8.GetBytes($html))).Replace('-',''))
+          if (!$html.Contains("connect-src 'none'") -or !$html.Contains("script-src 'sha256-")) {throw 'Missing offline policy'}
+          $html=$html.Replace("script-src 'sha256-","script-src 'sha256-$hash' 'sha256-").Replace('</title>',"</title><script>$js</script>")
+          [IO.File]::WriteAllText("$dir\test.html",$html,$utf8)
+          [IO.File]::WriteAllText("$dir\engine.html",'<html><title>init</title><script>document.title=navigator.userAgent</script></html>',$utf8)
+          Add-Type -AssemblyName System.Drawing
+          foreach ($n in 44,50,150) {
+              $bmp=New-Object System.Drawing.Bitmap($n,$n)
+              $bmp.Save("$dir\logo$n.png",[Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Dispose()
+          }
+          @'
+          #include <windows.h>
+          #include <winrt/Windows.ApplicationModel.Activation.h>
+          #include <winrt/Windows.Storage.h>
+          #include <winrt/Windows.UI.Xaml.Controls.h>
+          #include <winrt/Windows.Web.Http.h>
+          #include <winrt/Windows.Web.UI.h>
+          #include <atomic>
+          #include <string>
+          using namespace winrt;
+          using namespace Windows::UI::Xaml;
+          using namespace Windows::UI::Xaml::Controls;
+          using namespace Windows::Foundation;
+
+          void report(std::wstring value) {
+              auto path=Windows::Storage::ApplicationData::Current().LocalFolder().Path()+L"\\report.txt";
+              auto f=CreateFile2(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,OPEN_ALWAYS,nullptr);
+              if(f==INVALID_HANDLE_VALUE)return;
+              auto text=to_string(hstring(value+L"\r\n"));
+              DWORD n;
+              WriteFile(f,text.data(),(DWORD)text.size(),&n,nullptr);
+              CloseHandle(f);
+          }
+
+          struct App : ApplicationT<App> {
+              WebView view{nullptr};
+              DispatcherTimer timer{nullptr};
+              std::atomic<int> requests{0};
+              std::wstring last;
+              bool identified=false;
+              void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
+                  try {
+                      report(L"App launched");
+                      view=WebView(WebViewExecutionMode::SameThread);
+                      view.WebResourceRequested([this](auto const&,auto const& args) {
+                          auto s=args.Request().RequestUri().SchemeName();
+                          if(s!=L"ms-appx-web" && s!=L"data" && s!=L"blob" && s!=L"about"){
+                              ++requests;
+                              args.Response(Windows::Web::Http::HttpResponseMessage(Windows::Web::Http::HttpStatusCode::Forbidden));
+                          }
+                      });
+                      auto window=Window::Current();
+                      window.Content(view);
+                      window.Activate();
+                      report(L"WebView created");
+                      timer=DispatcherTimer();
+                      timer.Interval(std::chrono::milliseconds(250));
+                      timer.Tick([this](auto const&,auto const&) {
+                          std::wstring t(view.DocumentTitle().c_str());
+                          if(t.empty() || t==last)return;
+                          last=t;
+                          report(t.substr(0,450));
+                          if(!identified && t.find(L"Mozilla/")!=std::wstring::npos){
+                              if(t.find(L"Edge/")==std::wstring::npos || t.find(L"Edg/")!=std::wstring::npos) {
+                                  report(L"FAIL unexpected browser");timer.Stop();return;
+                              }
+                              identified=true;
+                              view.Navigate(Uri(L"ms-appx-web:///test.html"));
+                          } else if(identified && t.find(L"PASS preview")==0) {
+                              timer.Stop();
+                              report(L"External requests attempted "+std::to_wstring(requests.load()));
+                          }
+                      });
+                      timer.Start();
+                      view.Navigate(Uri(L"ms-appx-web:///engine.html"));
+                  } catch(hresult_error const& e) {
+                      report(L"FAIL WebView "+std::to_wstring(e.code().value)+L" "+e.message().c_str());
+                  }
+              }
+          };
+          int __stdcall wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+              winrt::init_apartment(apartment_type::single_threaded);
+              Application::Start([](auto const&){winrt::make<App>();});
+              return 0;
+          }
+          '@ | Set-Content -Encoding Ascii probe.cpp
+          $vs=& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'Common7\Tools\VsDevCmd.bat' | Select-Object -First 1
+          $make=Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1
+          $cmd='call "'+$vs+'" -no_logo -arch=amd64 && cl /nologo /std:c++17 /EHsc /bigobj /MT /DWINAPI_FAMILY=WINAPI_FAMILY_APP probe.cpp /link /appcontainer /subsystem:windows WindowsApp.lib'
+          & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE) {throw 'UWP probe compilation failed'}
+          Move-Item probe.exe "$dir\probe.exe"
+          @'
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+          <Identity Name="PrintStudio.EdgeProbe" Publisher="CN=StudioProbe, OID.2.25.311729368913984317654407730594956997722=1" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+          <Properties><DisplayName>Edge Probe</DisplayName><PublisherDisplayName>StudioProbe</PublisherDisplayName><Logo>logo50.png</Logo></Properties>
+          <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.19041.0"/></Dependencies>
+          <Resources><Resource Language="en-US"/></Resources>
+          <Applications><Application Id="App" Executable="probe.exe" EntryPoint="StudioProbe.App">
+          <uap:VisualElements DisplayName="Edge Probe" Description="Offline test" Square150x150Logo="logo150.png" Square44x44Logo="logo44.png" BackgroundColor="white"/>
+          </Application></Applications>
+          </Package>
+          '@ | Set-Content -Encoding Ascii "$dir\AppxManifest.xml"
+          & $make.FullName pack /o /d "$dir" /p "$PWD\probe.msix"
+          if ($LASTEXITCODE) {throw 'Test package creation failed'}
+          $start=Get-Date
+          Add-AppxPackage -Path "$PWD\probe.msix" -AllowUnsigned
+          $pkg=Get-AppxPackage -Name PrintStudio.EdgeProbe
+          if (!$pkg) {throw 'No temporary package'}
+          try {
+              $log="$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalState\report.txt"
+              Start-Process explorer.exe "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
+              $result=''
+              for ($i=0;$i -lt 115;$i++) {
+                  Start-Sleep -Seconds 1
+                  if (Test-Path $log) {
+                      $result=Get-Content $log -Raw -Encoding UTF8
+                      if ($result -match 'External requests attempted|FAIL ') {break}
+                  } elseif ($i -gt 28) {break}
+              }
+              Write-Host $result
+              if ($result -match 'Mozilla/.*Edge/[0-9]' -and $result -match 'PASS preview' -and $result -match 'External requests attempted 0\b') {exit 0}
+              foreach ($channel in 'Microsoft-Windows-AppModel-Runtime/Admin','Microsoft-Windows-TWinUI/Operational','Application') {
+                  Get-WinEvent -FilterHashtable @{LogName=$channel;StartTime=$start} -ErrorAction SilentlyContinue |
+                      Where-Object {$_.Message -match 'PrintStudio.EdgeProbe|probe\.exe'} | Select-Object -First 3 -ExpandProperty Message | ForEach-Object {$_.Substring(0,[Math]::Min(450,$_.Length))}
+              }
+              throw 'EdgeHTML UI not verified'
+          } finally {
+              Remove-AppxPackage $pkg.PackageFullName
+          }
