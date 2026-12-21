@@ -1,144 +1,32 @@
-name: EdgeHTML offline
+name: Store the verified offline editor
 on:
   push:
     branches: [edge-offline]
-    paths:
-      - '.github/workflows/edgehtml.yml'
-      - 'studio/build-edge.cjs'
-      - 'tests/LegacyEdge.cs'
-      - 'tests/legacy-edge.js'
-      - 'studio/Cards-Duplex-A4.html'
-  workflow_dispatch:
-permissions:
-  contents: read
+    paths: ['.github/workflows/edgehtml.yml']
+permissions: {}
 jobs:
-  candidate:
-    if: github.ref == 'refs/heads/edge-offline'
+  store:
+    if: github.repository == 'shishkoM/print-studio' && github.ref == 'refs/heads/edge-offline' && github.event.before == 'fe72034ee56f5947f0ebe79cfd70c979c566971f'
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Generate a standalone candidate from the original editor
-        run: |
-          git show 54b52dac85cabd98a60471f54110041f924fe162:studio/Cards-Duplex-A4.html > base.html
-          deps=$(sed -n 's/^npm install --no-save --ignore-scripts //p' studio/build-edge.cjs)
-          npm install --ignore-scripts --no-save --no-audit --no-fund $deps
-          cp studio/build-edge.cjs .
-          node build-edge.cjs
-          sha256sum Cards-Duplex-A4.html
-      - uses: actions/upload-artifact@v4
-        with:
-          name: offline-candidate
-          path: Cards-Duplex-A4.html
-          retention-days: 2
-  webview:
-    needs: candidate
-    if: github.ref == 'refs/heads/edge-offline'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 7
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: offline-candidate
-          path: studio
-      - name: Compile the Windows test host
-        shell: powershell
+          run-id: 50809786719
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Update only the single HTML file on the compatibility branch
         run: |
-          $ErrorActionPreference='Stop'
-          foreach ($name in 'edgehtml.dll','Chakra.dll','Windows.Web.dll','Windows.UI.Xaml.dll') {
-            $item = Get-Item "$env:windir\System32\$name" -ErrorAction SilentlyContinue
-            Write-Host $name $item.VersionInfo.FileVersion
-          }
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'MSBuild\Current\Bin\Roslyn\csc.exe' | Select-Object -First 1
-          if (!$vs) { $vs="$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" }
-          $meta=(Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\UnionMetadata\10.0.*\Windows.winmd" | Sort-Object FullName | Select-Object -Last 1).FullName
-          $net="${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
-          $rt=[Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime').Location
-          Write-Host $vs $meta $rt
-          $refs=@("mscorlib","System","System.Core","System.Drawing","System.Windows.Forms","Facades\System.Runtime","Facades\System.Runtime.InteropServices.WindowsRuntime","Facades\System.ObjectModel","Facades\netstandard") | ForEach-Object { "/r:$net\$_.dll" }
-          & $vs /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
-          if ($LASTEXITCODE) { throw 'C# test build failed' }
-      - name: Parse the actual offline scripts in Windows Chakra
-        shell: powershell
-        run: |
-          @'
-          const fs=require('fs'),z=require('zlib');
-          const html=fs.readFileSync('studio/Cards-Duplex-A4.html','utf8');
-          const js=html.split('<script>')[1].split('</script>')[0];
-          fs.writeFileSync('editor.js',js);
-          const pair=JSON.parse(js.match(/compatiblePair\s*=\s*(\["H4sI[^\]]+\])/)[1]);
-          pair.forEach((encoded,i)=>fs.writeFileSync('classic'+i+'.js',z.gunzipSync(Buffer.from(encoded,'base64'))));
-          // JSRT has no browser window. Supply only the host globals needed for
-          // in-memory PDF work. Rendering and UI are covered by the browser tests.
-          const prefix=js.split('/* Compatibility support')[0];
-          const [poly,dom]=js.split('if(!nativePdfSupport){\n')[1].split('\n}\n');
-          const end=dom.indexOf(';',dom.lastIndexOf('window.structuredClone'));
-          if(!prefix||!poly||!dom.includes('window.structuredClone')||end<0)throw Error('Unexpected bundle structure');
-          const host='var self=this,window=this,navigator={userAgent:"Chakra JSRT",platform:"Win32",language:"en-US"};var document={};var performance={now:Date.now};function setTimeout(f){Promise.resolve().then(f)}function clearTimeout(){} function Response(){} function Request(){} function Blob(){} function DOMMatrix(){} var console={warn:function(){},log:function(){},error:function(){}};';
-          fs.writeFileSync('libraries.js',host+'\n'+prefix+'\n'+poly+'\n'+dom.slice(0,end+1)+'})();');
-          async function check(bytes){
-            if(new TextDecoder('windows-1255').decode(new Uint8Array([249,236,229,237]))!=='\u05e9\u05dc\u05d5\u05dd')throw Error('1255');
-            if(new TextDecoder().decode(new TextEncoder().encode('\u05d0'))!=='\u05d0')throw Error('utf8');
-            const source=await PDFLib.PDFDocument.load(bytes);
-            const copy=await PDFLib.PDFDocument.create();
-            for(const page of await copy.copyPages(source,[3,2,1,0]))copy.addPage(page);
-            const output=await copy.save();
-            if((await PDFLib.PDFDocument.load(output)).getPageCount()!==4)throw Error('page count');
-            const pdf=await pdfjsLib.getDocument({data:output,verbosity:0,disableFontFace:true,useSystemFonts:false,isEvalSupported:false,useWorkerFetch:false}).promise;
-            if(pdf.numPages!==4)throw Error('pages');
-            for(let i=1;i<=4;i++){
-              const page=await pdf.getPage(i);
-              if(!(await page.getTextContent()).items.length)throw Error('text');
-              if(!(await page.getOperatorList()).fnArray.length)throw Error('paint commands');
-            }
-            outcome='PASS Chakra Hebrew, PDF import, reverse, export, PDF.js text and drawing instructions';
-          }
-          const sample=Array.from(fs.readFileSync('tests/sample.pdf'));
-          fs.writeFileSync('check.js','var outcome="pending";('+check.toString()+')(new Uint8Array(['+sample+'])).catch(function(e){outcome="FAIL "+e+" "+String(e.stack).slice(0,420)});');
-          '@ | node
-          if ($LASTEXITCODE){throw 'Could not extract local scripts'}
-          .\LegacyEdge.exe syntax editor.js classic0.js classic1.js
-          if ($LASTEXITCODE){throw 'Chakra rejected an offline script'}
-      - name: Run PDF import, export and parsing in native Chakra
-        shell: powershell
-        run: |
-          .\LegacyEdge.exe execute libraries.js classic0.js classic1.js check.js
-          if ($LASTEXITCODE){throw 'Chakra runtime test failed'}
-      - name: Try a standard-user desktop EdgeHTML WebView
-        if: always()
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          if (!(Test-Path .\LegacyEdge.exe)) {throw 'Missing WebView test binary'}
-          Write-Host 'Testing WebView without administrator permissions'
-          $dir=$PWD.Path
-          & runas.exe /trustlevel:0x20000 "$dir\LegacyEdge.exe view $dir\studio\Cards-Duplex-A4.html $dir\view.log"
-          $started=Get-Date
-          while (((Get-Date)-$started).TotalSeconds -lt 110) {
-            Start-Sleep -Seconds 1
-            if (!(Test-Path view.log)) {
-              if (((Get-Date)-$started).TotalSeconds -gt 10) {break}
-              continue
-            }
-            $out=Get-Content view.log -Raw
-            if ($out -match 'External requests attempted |FAIL |Exception|Timed out') {break}
-            if ($out -notmatch 'Browser ' -and ((Get-Date)-$started).TotalSeconds -gt 60) {break}
-          }
-          Write-Host $out
-          if ($out -match 'PASS preview' -and $out -match 'External requests attempted 0'){exit 0}
-          if ($out -match 'Browser .*Edge/'){throw 'EdgeHTML rendering test failed'}
-          Write-Host '::warning::Desktop EdgeHTML unavailable. No legacy UI result on this server.'
-          exit 0
+          set -eu
+          echo 'd1b214560ad78c89226e8ff4f17c9643418c0ae2becbdcc424fe10b850ff31e4  studio/Cards-Duplex-A4.html' | sha256sum --check
+          echo 'd0723d6a43a3b45defe41ad0044e1f2846486a2a121329acff3b1fd34990732e  verified/Cards-Duplex-A4.html' | sha256sum --check
+          cp verified/Cards-Duplex-A4.html studio/Cards-Duplex-A4.html
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update the standalone HTML with the tested offline Windows Chakra compatibility build' -- studio/Cards-Duplex-A4.html
+          git push origin HEAD:refs/heads/edge-offline
