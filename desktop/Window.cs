@@ -1,0 +1,276 @@
+using System;
+using System.Text;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Windows.Forms;
+using System.Drawing;
+using System.Drawing.Printing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Reflection;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+namespace PrintStudio {
+ internal sealed partial class Window:Form {
+   const string Address="https://printstudio.invalid/index.html";
+   readonly Workbench app;
+   readonly WebView2 view;
+   string job;
+   bool received=false;
+   bool starting=true,everSent=false,spooling=false;
+   PrintDocument printDoc;
+   MemoryStream part;
+   int count;
+   long bytes;
+   bool fit;
+   List<byte[]> images=new List<byte[]>();
+   public Window(Workbench app,string pending){
+      this.app=app;job=pending;
+      Text="Print Studio 5.4  |  סטודיו להדפסה";
+      if(job!=null)Text="Print Studio 5.4    |    "+Incoming.Label(job);
+      Width=1350;Height=870;MinimumSize=new Size(770,590);StartPosition=FormStartPosition.CenterScreen;WindowState=FormWindowState.Maximized;
+      Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+      view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};
+      Controls.Add(view);
+      Shown+=Start;
+      FormClosing+=(s,e)=>{
+         if(spooling){e.Cancel=true;return;}
+         if(job==null||!received||!File.Exists(job)||e.CloseReason==CloseReason.WindowsShutDown)return;
+         var reply=MessageBox.Show(this,"להסיר את העבודה מתור הסטודיו?\n\nכן — הסרת העותק הזמני.\nלא — שמירת המסמך המקורי בתור לפתיחה מחדש.\n\nעריכות שלא יוצאו ל־PDF לא יישמרו.","סיום עבודה",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2,MessageBoxOptions.RightAlign|MessageBoxOptions.RtlReading);
+         if(reply==DialogResult.Cancel)e.Cancel=true;
+         if(reply==DialogResult.Yes)try{File.Delete(job);}catch(Exception ex){e.Cancel=true;Studio.Alert(ex.Message);}
+      };
+      FormClosed+=(s,e)=>{ResetPrint();view.Dispose();};
+   }
+   async void Start(object sender,EventArgs e){
+     try{
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Studio.Root,"Browser"));
+        if(IsDisposed)return;
+        await view.EnsureCoreWebView2Async(env);
+        var web=view.CoreWebView2;
+        web.Settings.AreDefaultContextMenusEnabled=false;
+        web.Settings.AreHostObjectsAllowed=false;
+        web.Settings.AreDevToolsEnabled=false;
+        web.Settings.AreBrowserAcceleratorKeysEnabled=false;
+        web.Settings.IsWebMessageEnabled=true;
+        web.Settings.IsStatusBarEnabled=false;
+        web.Settings.IsGeneralAutofillEnabled=false;
+        web.Settings.IsPasswordAutosaveEnabled=false;
+        web.NavigationStarting+=(s,a)=>{if(!String.Equals(a.Uri,Address,StringComparison.Ordinal)||!starting)a.Cancel=true;};
+        web.NavigationCompleted+=(s,a)=>{starting=false;if(!a.IsSuccess&&a.WebErrorStatus!=CoreWebView2WebErrorStatus.OperationCanceled)Studio.Alert("העורך המקומי לא נטען. "+a.WebErrorStatus);};
+        web.NewWindowRequested+=(s,a)=>a.Handled=true;
+        web.PermissionRequested+=(s,a)=>a.State=CoreWebView2PermissionState.Deny;
+        web.AddWebResourceRequestedFilter("https://*",CoreWebView2WebResourceContext.All);
+        web.AddWebResourceRequestedFilter("http://*",CoreWebView2WebResourceContext.All);
+        web.WebResourceRequested+=(s,a)=>{
+           if(a.Request.Uri==Address&&a.Request.Method=="GET"){
+             Stream source=Assembly.GetExecutingAssembly().GetManifestResourceStream("studio.html");
+             a.Response=env.CreateWebResourceResponse(source,200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+           }else a.Response=env.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","Content-Type: text/plain");
+        };
+        web.DownloadStarting+=(s,a)=>{
+           if(!a.DownloadOperation.Uri.StartsWith("blob:https://printstudio.invalid/",StringComparison.OrdinalIgnoreCase)){a.Cancel=true;return;}
+           var d=a.GetDeferral();a.Handled=true;
+           BeginInvoke(new Action(()=>{
+             try{
+               bool json=a.DownloadOperation.MimeType.Contains("json")||a.ResultFilePath.EndsWith(".json",StringComparison.OrdinalIgnoreCase);
+               using(var dialog=new SaveFileDialog{FileName=Path.GetFileNameWithoutExtension(a.ResultFilePath)+(json?".json":".pdf"),Filter=json?"Print settings|*.json":"PDF|*.pdf",AddExtension=true,OverwritePrompt=true}){
+                 if(dialog.ShowDialog(this)==DialogResult.OK&&dialog.FileName.EndsWith(json?".json":".pdf",StringComparison.OrdinalIgnoreCase)&&!dialog.FileName.StartsWith(Studio.Inbox+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))a.ResultFilePath=dialog.FileName;
+                 else a.Cancel=true;
+               }
+             }catch{a.Cancel=true;}finally{d.Complete();}
+           }));
+        };
+        web.WebMessageReceived+=(s,a)=>{
+          if(a.Source!=Address||web.Source!=Address)return;
+          string msg;try{msg=a.TryGetWebMessageAsString();}catch{return;}
+          if(msg!=null)BeginInvoke(new Action(()=>Dispatch(msg)));
+        };
+        web.Navigate(Address);
+     }catch(Exception ex){
+       Studio.Alert("העורך דורש Microsoft Edge WebView2 Runtime עדכני. אם הקובץ הגיע מהמדפסת, עותק שטרם נקלט נשמר בתיקיית הקליטה.\n"+ex.Message);
+       Close();
+     }
+   }
+   void Send(string msg){
+      if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Address)view.CoreWebView2.PostWebMessageAsString(msg);
+   }
+   public void UpdateTarget(){
+     try{Send("target|"+(Studio.Preferred()??"אין מדפסת פלט זמינה"));}catch{Send("target|בחירת מדפסת");}
+     UpdateJobs();
+     FetchDevice();
+   }
+   public void UpdateJobs(){
+      if(!everReady||IsDisposed)return;
+      Send("jobs|"+app.Count);
+      if(job!=null)Send("identity|"+Incoming.Label(job));
+   }
+   async Task Deliver(){
+     if(job==null||everSent)return;
+     everSent=true;
+     try{
+       using(var f=new FileStream(job,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true)){
+         if(f.Length<12||f.Length>180L*1024*1024)throw new Exception("הייבוא האוטומטי תומך בקובץ PDF עד 180 מ״ב.");
+         var h=new byte[5];
+         if(f.Read(h,0,5)!=5||Encoding.ASCII.GetString(h)!="%PDF-")throw new Exception("המדפסת לא החזירה PDF. בדקו את התקן Microsoft Print to PDF.");
+         f.Position=0;Send("job|"+f.Length.ToString(CultureInfo.InvariantCulture));
+         byte[] data=new byte[384*1024];int n;
+         while((n=await f.ReadAsync(data,0,data.Length))>0){
+           if(IsDisposed)return;
+           Send("part|"+Convert.ToBase64String(data,0,n));
+           await Task.Delay(4);
+         }
+       }
+       Send("finish|");
+     }catch(Exception ex){Send("interrupted|");Studio.Alert(ex.Message+"\nהמסמך שמור כאן\n"+job);}
+   }
+   async void Dispatch(string msg){
+     if(IsDisposed||view.CoreWebView2==null||view.CoreWebView2.Source!=Address)return;
+     try{
+       if(msg=="ready"){everReady=true;UpdateTarget();await Deliver();return;}
+       if(msg=="received"&&job!=null&&everSent){
+          received=true;
+          return;
+       }
+       if(msg=="failed"){if(job!=null)Studio.Alert("העבודה לא נטענה אוטומטית. הקובץ נשמר כאן\n"+job);return;}
+       if(msg=="manage"){app.Manage(this);UpdateTarget();return;}
+       if(msg=="queuecheck"){
+         try{
+           var queues=await Task.Run(()=>PrinterSettings.InstalledPrinters.Cast<string>().ToArray());
+           var wanted=Studio.Packaged?Studio.Queue:Studio.PdfQueue;
+           bool present=queues.Contains(wanted,StringComparer.OrdinalIgnoreCase);
+           Send("queuecheck|"+(Studio.Packaged?(present?"found":"missing"):(present?"manual":"save")));
+         }catch{Send("queuecheck|error");}
+         return;
+       }
+       if(msg=="driver"){EditDriver();return;}
+       if(msg=="refresh"){UpdateTarget();return;}
+       if(msg=="choose"){Studio.Choose(this);UpdateTarget();return;}
+       if(msg.StartsWith("targetset|",StringComparison.Ordinal)){
+          try {
+             string target=msg.Substring(10);
+             if(!Studio.Targets().Contains(target))throw new Exception("המדפסת אינה מופיעה ברשימת היעדים.");
+             Studio.Remember(target);
+          }catch(Exception ex){ Send("targeterror|"+ex.Message); }
+          UpdateTarget();return;
+       }
+       if(spooling)return;
+       if(msg=="abort"){ResetPrint();return;}
+       if(msg.StartsWith("print|",StringComparison.Ordinal)){
+          ResetPrint();bool accepted=Prepare(msg.Split('|'));
+          if(!accepted)ResetPrint();Send(accepted?"ok|accepted":"ok|cancel");return;
+       }
+       if(printDoc==null)return;
+       if(msg.StartsWith("page|",StringComparison.Ordinal)){
+         if(msg.Length>530000||images.Count>=count)throw new Exception("נתוני עמוד לא תקינים.");
+         var block=Convert.FromBase64String(msg.Substring(5));
+         bytes+=block.Length;
+         if(bytes>390L*1024*1024||part.Length>95L*1024*1024)throw new Exception("נפח העבודה גדול. בחרו טווח גיליונות קצר יותר.");
+         part.Write(block,0,block.Length);Send("ok|");return;
+       }
+       if(msg=="next"){
+         if(part.Length==0||images.Count>=count)throw new Exception("התקבל עמוד ריק.");
+         images.Add(part.ToArray());part.SetLength(0);part.Position=0;Send("ok|");return;
+       }
+       if(msg=="commit"){
+         if(images.Count!=count||part.Length!=0)throw new Exception("מספר העמודים שהתקבל שונה מהכמות המבוקשת.");
+         Studio.Verify(printDoc.PrinterSettings.PrinterName);
+         spooling=true;
+         try{await Task.Run(()=>printDoc.Print());}finally{spooling=false;}
+         Send("ok|");ResetPrint();return;
+       }
+     }catch(Exception ex){
+       ResetPrint();
+       if(msg=="choose"||msg=="manage"||msg=="driver")Studio.Alert(ex.Message);
+       else Send("error|"+ex.Message);
+     }
+   }
+   void ResetPrint(){
+      if(spooling)return;
+      part?.Dispose();part=null;images.Clear();printDoc?.Dispose();printDoc=null;bytes=0;count=0;
+   }
+   static double SizeArg(string s){
+      double x=double.Parse(s,CultureInfo.InvariantCulture);
+      if(!(x>=29.99&&x<=1000.1))throw new Exception("מידת הנייר לא נתמכת.");return x;
+   }
+   bool Prepare(string[] a){
+      bool direct=a.Length==12;
+      if(a.Length!=10&&a.Length!=11&&!direct)throw new Exception("בקשה לא תקינה.");
+      count=int.Parse(a[1]);if(count<1||count>12000)throw new Exception("מספר עמודים לא תקין.");
+      double w=SizeArg(a[2]),h=SizeArg(a[3]);fit=a[8]=="fit";
+      var target=Studio.Preferred();
+      if(string.IsNullOrEmpty(target))throw new Exception("אין מדפסת יעד אחרת. בחרו ייצוא ל־PDF או חברו מדפסת.");
+      if(direct&&!String.Equals(Uri.UnescapeDataString(a[11]),target,StringComparison.Ordinal)){
+         UpdateTarget();throw new Exception("מדפסת הפלט השתנתה. בדקו את היעד ובחרו שוב בהדפסה.");
+      }
+      Studio.Verify(target);
+      printDoc=new PrintDocument{DocumentName="Print Studio",PrintController=new StandardPrintController(),OriginAtMargins=false};
+      var ps=printDoc.PrinterSettings;ps.PrinterName=target;
+      if(!ps.IsValid)throw new Exception("המדפסת אינה זמינה כרגע.");
+      if(options!=null&&options.PrinterName==target)ApplyDriver(options,ps,printDoc.DefaultPageSettings);
+      int nx=(int)Math.Round(Math.Min(w,h)/.254),ny=(int)Math.Round(Math.Max(w,h)/.254);
+      var set=printDoc.DefaultPageSettings;
+      var paper=ps.PaperSizes.Cast<PaperSize>().FirstOrDefault(q=>Math.Abs(q.Width-nx)<=4&&Math.Abs(q.Height-ny)<=4);
+      if(paper!=null)set.PaperSize=paper;
+      set.Landscape=w>h;set.Margins=new Margins(0,0,0,0);
+      bool reqDuplex=a[4]!="none";
+      if(reqDuplex&&!ps.CanDuplex)direct=false;
+      if(ps.CanDuplex)ps.Duplex=a[4]=="long"?Duplex.Vertical:a[4]=="short"?Duplex.Horizontal:Duplex.Simplex;
+      ps.Copies=short.Parse(a[5]);ps.Collate=a[6]=="1";
+      if(ps.SupportsColor)set.Color=a[7]=="1";
+      if(a[9]!="default"){
+         var kind=a[9]=="upper"?PaperSourceKind.Upper:a[9]=="lower"?PaperSourceKind.Lower:PaperSourceKind.Manual;
+         var src=ps.PaperSources.Cast<PaperSource>().FirstOrDefault(x=>a[9].StartsWith("id:")?a[9]=="id:"+x.RawKind:x.Kind==kind);
+         if(src!=null)set.PaperSource=src;
+         else if(direct)throw new Exception("המגש אינו זמין. בחרו מגש אחר או לחצו על הדפסה רגילה.");
+         else if(!Studio.Confirm("המגש המבוקש אינו מופיע במנהל ההתקן. להמשיך לבחירת מדפסת ומגש בחלון ההדפסה?"))return false;
+      }
+      if(a.Length>=11&&a[10]!="default"){
+         var res=ps.PrinterResolutions.Cast<PrinterResolution>().FirstOrDefault(x=>ResolutionID(x)==a[10]);
+         if(res!=null)set.PrinterResolution=res;
+         else if(direct)throw new Exception("הרזולוציה אינה זמינה. בחרו איכות אחרת או לחצו על הדפסה רגילה.");
+         else if(!Studio.Confirm("הרזולוציה אינה זמינה. להמשיך לבחירה בחלון המדפסת?"))return false;
+      }
+      if(direct){
+        if(paper==null)throw new Exception("גודל הנייר אינו זמין. בחרו גודל נתמך או לחצו על הדפסה רגילה.");
+        if(ps.MaximumCopies>0&&int.Parse(a[5])>ps.MaximumCopies)throw new Exception("מספר העותקים חורג ממגבלת המדפסת.");
+        if(ps.Copies!=short.Parse(a[5]))throw new Exception("המדפסת שינתה את מספר העותקים. עברו להדפסה רגילה.");
+        
+      }else using(var dialog=new PrintDialog{Document=printDoc,AllowCurrentPage=false,AllowPrintToFile=false,AllowSelection=false,AllowSomePages=false,UseEXDialog=true,PrintToFile=false}){
+        if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+      }
+      ps=printDoc.PrinterSettings;set=printDoc.DefaultPageSettings;
+      if(!ps.IsValid||ps.PrintToFile)throw new Exception("נדרשת מדפסת פלט תקינה. לשמירה בקובץ בחרו ייצוא ל־PDF.");
+      Studio.Verify(ps.PrinterName);
+      var issues=new List<string>();
+      if(Math.Abs(set.Bounds.Width-w/.254)>5||Math.Abs(set.Bounds.Height-h/.254)>5)issues.Add("מידות הנייר או כיוון הנייר שונים מהתצוגה.");
+      if(reqDuplex&&ps.CanDuplex&&ps.Duplex!=(a[4]=="long"?Duplex.Vertical:Duplex.Horizontal))
+        issues.Add("ההדפסה הדו־צדדית או הקצה שנבחרו אינם תואמים לפריסה.");
+      if(!reqDuplex&&ps.CanDuplex&&(ps.Duplex==Duplex.Horizontal||ps.Duplex==Duplex.Vertical))issues.Add("הוגדרה הדפסה דו־צדדית לפריסה חד־צדדית.");
+      if(issues.Count>0&&direct)throw new Exception(string.Join(" ",issues)+" בדקו את האפשרויות בחלון ההדפסה הרגיל.");
+      if(issues.Count>0&&!Studio.Confirm(string.Join("\n",issues)+"\nלהמשיך בכל זאת עם הגדרות המדפסת הנבחרת?"))return false;
+      Studio.Remember(ps.PrinterName);UpdateTarget();
+      part=new MemoryStream();int printed=0;
+      printDoc.PrintPage+=(s,e)=>{
+        using(var png=new MemoryStream(images[printed],false))
+        using(var im=Image.FromStream(png,false,true)){
+          var g=e.Graphics;
+          g.PageUnit=GraphicsUnit.Display;
+          g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+          float intendedW=(float)(w/.254),intendedH=(float)(h/.254);
+          var area=e.PageSettings.PrintableArea;
+          float z=fit?Math.Min(1f,Math.Min(area.Width/intendedW,area.Height/intendedH)):1f;
+          float dw=intendedW*z,dh=intendedH*z;
+          float left=fit?(area.Width-dw)/2:(e.PageBounds.Width-dw)/2-e.PageSettings.HardMarginX;
+          float top=fit?(area.Height-dh)/2:(e.PageBounds.Height-dh)/2-e.PageSettings.HardMarginY;
+          g.DrawImage(im,new RectangleF(left,top,dw,dh),new RectangleF(0,0,im.Width,im.Height),GraphicsUnit.Pixel);
+        }
+        printed++;e.HasMorePages=printed<images.Count;
+      };
+      return true;
+   }
+ }
+}
