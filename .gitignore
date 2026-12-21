@@ -1,0 +1,9 @@
+/out/
+/.cache/
+**/target/
+**/__pycache__/
+*.user
+.vs/
+
+**/bin/
+**/obj/
