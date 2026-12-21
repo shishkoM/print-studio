@@ -1,0 +1,42 @@
+name: Print Studio Windows
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.408
+      - name: Build print component, editor and graphical installer
+        run: python build.py
+      - name: Validate PDF intake and file preservation
+        run: dotnet run --project tests/Intake.csproj -- tests/sample.pdf
+      - name: Windows GUI, SDK, spooler and registration tests
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        shell: powershell
+        run: ./tests/Windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-results
+          path: |
+            out/Wizard.png
+            out/queue-test.pdf
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrintStudio-Windows-x64
+          path: |
+            out/PrintStudio-Setup.exe
+            out/SHA256SUMS.txt
+            out/PrintStudio5.msix
