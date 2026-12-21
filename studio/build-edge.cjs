@@ -4,7 +4,7 @@ This rebuilds the compatibility variant from the original file, never from a gen
 Use Node 24 in a clean scratch directory with this script. From the repository, first extract
 the unmodified HTML with git show 54b52dac85cabd98a60471f54110041f924fe162:studio/Cards-Duplex-A4.html > base.html
 (use a byte-preserving shell). In the scratch directory run
-npm install --no-save --ignore-scripts esbuild@0.25.12 acorn@8.15.0 core-js@3.49.0 pako@2.1.0 intersection-observer@0.12.2 web-streams-polyfill@3.3.3 path2d@0.3.5 dialog-polyfill@0.5.6 resize-observer-polyfill@1.5.1 postcss@8.5.6 regexpu-core@6.4.0 pdfjs-dist@5.7.284
+npm install --no-save --ignore-scripts esbuild@0.25.12 acorn@8.15.0 text-encoding@0.7.0 core-js@3.49.0 pako@2.1.0 intersection-observer@0.12.2 web-streams-polyfill@3.3.3 path2d@0.3.5 dialog-polyfill@0.5.6 resize-observer-polyfill@1.5.1 postcss@8.5.6 regexpu-core@6.4.0 pdfjs-dist@5.7.284
 node build-edge.cjs
 Review the generated file and run tests/edge_offline.py and tests/editor.py before distribution.
 */
@@ -12,6 +12,11 @@ Review the generated file and run tests/edge_offline.py and tests/editor.py befo
 const parts = {
 'shared.js':String.raw`// Missing language and worker APIs. Do not replace a browser's native implementation.
 if(typeof globalThis==='undefined')self.globalThis=self;
+if(!self.TextEncoder||!self.TextDecoder){
+ const codec=require('text-encoding');
+ if(!self.TextEncoder)self.TextEncoder=codec.TextEncoder;
+ if(!self.TextDecoder)self.TextDecoder=codec.TextDecoder;
+}
 if(!self.queueMicrotask)self.queueMicrotask=callback=>Promise.resolve().then(callback);
 if(!self.AbortController){
   class LocalSignal{
@@ -28,7 +33,7 @@ if(!self.AbortController){
   }
 }
 if(!self.AbortSignal&&self.AbortController)self.AbortSignal=(new AbortController).signal.constructor;
-if(!self.ReadableStream||!self.ReadableStream.prototype.getReader)self.ReadableStream=require('web-streams-polyfill/ponyfill').ReadableStream;
+if(/Edge\/1[2-8]\./.test(self.navigator.userAgent)||!self.ReadableStream||!self.ReadableStream.prototype.getReader)self.ReadableStream=require('web-streams-polyfill/ponyfill').ReadableStream;
 require('core-js/modules/es.symbol.async-iterator');
 require('core-js/modules/es.array.at');
 require('core-js/modules/es.array.flat');
@@ -68,6 +73,20 @@ function readBlob(blob,text){return new Promise((resolve,reject)=>{
  const fr=new FileReader();fr.onload=()=>resolve(fr.result);fr.onerror=()=>reject(fr.error);
  if(text)fr.readAsText(blob);else fr.readAsArrayBuffer(blob)
 })}
+// EdgeHTML has a synchronous PNG export. Match toBlob's asynchronous callback.
+define(HTMLCanvasElement.prototype,'toBlob',function(callback,type,quality){
+ let blob=null;
+ if(this.width&&this.height){
+   if(this.msToBlob&&(!type||type==='image/png'))blob=this.msToBlob();
+   else{
+     const data=this.toDataURL(type,quality),encoded=atob(data.slice(data.indexOf(',')+1));
+     const a=new Uint8Array(encoded.length);
+     for(let i=0;i<a.length;i++)a[i]=encoded.charCodeAt(i);
+     blob=new Blob([a],{type:data.slice(5,data.indexOf(';'))})
+   }
+ }
+ setTimeout(()=>callback(blob),0)
+});
 define(Blob.prototype,'arrayBuffer',function(){return readBlob(this,false)});
 define(Blob.prototype,'text',function(){return readBlob(this,true)});
 define(HTMLImageElement.prototype,'decode',function(){return new Promise((resolve,reject)=>{
@@ -126,6 +145,28 @@ if(!window.DOMMatrix){
      return this.assign([d/k,-b/k,-c/k,a/k,(c*f-d*e)/k,(b*e-a*f)/k])}
    transformPoint(p){return {x:p.x*this.a+p.y*this.c+this.e,y:p.x*this.b+p.y*this.d+this.f}}
  };
+}
+// PDF.js adds transformed glyph outlines and clipping paths. The path shim
+// normally ignores addPath's second argument. Replay PDF segments with the matrix.
+if(window.Path2D.prototype.buildPathInCanvas){
+ const add=Path2D.prototype.addPath;
+ Path2D.prototype.addPath=function(path,m){
+   if(!m)return add.call(this,path);
+   const target=new Path2D(),sink={beginPath(){},closePath(){target.closePath()}};
+   for(const key of ['moveTo','lineTo','bezierCurveTo','quadraticCurveTo']){
+     sink[key]=function(...xy){
+       for(let i=0;i<xy.length;i+=2){
+         const x=xy[i],y=xy[i+1];
+         xy[i]=x*m.a+y*m.c+m.e;xy[i+1]=x*m.b+y*m.d+m.f
+       }
+       target[key](...xy)
+     }
+   }
+   sink.rect=function(x,y,w,h){
+     sink.moveTo(x,y);sink.lineTo(x+w,y);sink.lineTo(x+w,y+h);sink.lineTo(x,y+h);sink.closePath()
+   };
+   path.buildPathInCanvas(sink);add.call(this,target)
+ }
 }
 const proto=CanvasRenderingContext2D.prototype;
 if(!proto.getTransform){
@@ -284,7 +325,7 @@ const opts={target:'es2017',charset:'utf8',legalComments:'inline',logLevel:'sile
 const bundle=(path)=>es.buildSync({...opts,stdin:{contents:read(path),resolveDir:process.cwd(),sourcefile:path},format:'iife',write:false,platform:'browser',bundle:true,minify:true}).outputFiles[0].text;
 const shared=bundle('shared.js'),dom=bundle('screen.js');
 const licenses=['pako','resize-observer-polyfill','core-js','path2d','web-streams-polyfill','dialog-polyfill'].map(p=>p+' '+JSON.parse(read('node_modules/'+p+'/package.json')).version+'\n'+read('node_modules/'+p+'/LICENSE')).join('\n')+'\n'+read('node_modules/intersection-observer/intersection-observer.js').split('(function()')[0].replace(/\*\//g,'');
-const zlibNotice=read('node_modules/pako/lib/zlib/inflate.js').split('const adler32')[0];
+const zlibNotice=read('node_modules/text-encoding/LICENSE.md').replace(/\*\//g,'* /')+'\n'+read('node_modules/pako/lib/zlib/inflate.js').split('const adler32')[0];
 const intro=`\n/* Compatibility support for offline Edge.\n${zlibNotice}\n${licenses.replace(/\*\//g,'* /')}\n*/\n;(function(){\n'use strict';\nconst nativePdfSupport = typeof structuredClone === 'function' && !!Object.hasOwn && !!Array.prototype.at && !!window.HTMLDialogElement;\nif(!nativePdfSupport){\n${shared}\n}\n${dom}\nconst offlineZ=(function(){const exports={},module={exports};\n${read('node_modules/pako/dist/pako_inflate.es5.min.js')}\nreturn module.exports})();\n`;
 const pair=Array.from(old.matchAll(/url\('(H4sI[A-Za-z0-9+/=]+)'\)/g),m=>m[1]);
 if(pair.length!==2)throw Error('unexpected PDF.js modules');
@@ -325,6 +366,10 @@ app=app.replace("url=URL.createObjectURL(new Blob([json],{type:'application/json
  .replace("'.json';a.click();","'.json';if(navigator.msSaveOrOpenBlob)navigator.msSaveOrOpenBlob(file,a.download);else a.click();")
  .replace("pdfLink=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));","const file=new Blob([bytes],{type:'application/pdf'});pdfLink=URL.createObjectURL(file);")
  .replace("$('toast').append(link);link.click();","if(navigator.msSaveOrOpenBlob)link.onclick=e=>{e.preventDefault();navigator.msSaveOrOpenBlob(file,link.download)};$('toast').append(link);link.click();");
+app=app.replaceAll('await document.fonts.load(', 'if(document.fonts&&document.fonts.load)await document.fonts.load(')
+ .replaceAll('ctx.direction=', 'ctx.direction=ctx.canvas.dir=')
+ .replace('if(!splitter.hasPointerCapture(e.pointerId))', "if(!(splitter.hasPointerCapture?splitter.hasPointerCapture(e.pointerId):document.body.classList.contains('resizing')))")
+ .replace('useSystemFonts:false,enableXfa:', "useSystemFonts:false,disableFontFace:typeof FontFace!=='function'||!document.fonts,enableXfa:");
 const main=es.transformSync(app,{...opts,format:'iife'}).code;
 const script=(before+intro+main+'\n})();').replace(/\r\n?/g,'\n');
 require('acorn').parse(script,{ecmaVersion:2017});
