@@ -219,6 +219,45 @@ class Workspace(unittest.TestCase):
         p.click("#inspectJob")
         expect(p.locator("[data-check=crop]")).to_have_count(0)
 
+    def test_builtin_presets_on_twelve_pages(self):
+        # Reference output of the built-in 5.5.2 layouts. New presets can coexist.
+        expected = {
+            "מסמך רגיל": 12,
+            "מסמך דו־צדדי": 6,
+            "חוברת בעברית": 3,
+            "4 כרטיסים דו־צדדיים": 2,
+            "שני עמודים בדף": 6,
+            "4 עמודים בדף": 3,
+            "חוברת בכריכה משמאל": 3,
+            "חוברת בקבוצות": 3,
+            "6 כרטיסים דו־צדדיים": 1,
+            "8 כרטיסים דו־צדדיים": 1,
+            "9 כרטיסים דו־צדדיים": 1,
+            "כרטיסים עם גב משותף": 3,
+            "חזיתות ואחריהן גבים": 2,
+            "כרטיס ביקור": 6,
+            "מדבקות כתובת": 1,
+            "מדבקה חוזרת": 12,
+            "כרזה מארבעה דפים": 48,
+            "כרזה מתשעה דפים": 108,
+            "הרצאה חסכונית": 2,
+            "סדר חיתוך לערימות": 2,
+            "חוברת קטנה על A5": 3,
+            "טיוטה בגוני אפור": 3,
+        }
+        p = self.p
+        self.load(12)
+        for name, sheets in expected.items():
+            with self.subTest(preset=name):
+                p.click("#profiles")
+                item = p.locator("#builtins").get_by_text(name, exact=True)
+                expect(item).to_have_count(1)
+                item.click()
+                expect(p.locator("#tplName")).to_have_text(name)
+                p.click("#applyProfile")
+                expect(p.locator("#total")).to_have_text(str(sheets))
+                expect(p.locator("#export")).to_be_enabled()
+
     def test_preset_undo_and_organizer(self):
         p = self.p
         self.load()
