@@ -7,21 +7,52 @@ using System.Security.Cryptography;
 using System.Text;
 using Windows.Web.UI.Interop;
 using Windows.Web.Http;
-using Windows.UI.Xaml.Hosting;
-using XView = Windows.UI.Xaml.Controls.WebView;
 
 internal static class LegacyEdge {
-    [ComImport, Guid("3CBCF1BF-2F76-4E9C-96AB-E84B37972554"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IDesktopWindowXamlSourceNative {
-        void AttachToWindow(IntPtr parent);
-        IntPtr get_WindowHandle();
+    // The legacy browser's own JS engine is present even on some Windows
+    // Server images which cannot instantiate the desktop EdgeHTML WebView.
+    [DllImport("Chakra.dll")] static extern int JsCreateRuntime(int attributes,IntPtr callback,out IntPtr runtime);
+    [DllImport("Chakra.dll")] static extern int JsCreateContext(IntPtr runtime,out IntPtr context);
+    [DllImport("Chakra.dll")] static extern int JsSetCurrentContext(IntPtr context);
+    [DllImport("Chakra.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int JsParseScript(string code,UIntPtr source,string url,out IntPtr value);
+    [DllImport("Chakra.dll")] static extern int JsGetAndClearException(out IntPtr error);
+    [DllImport("Chakra.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] static extern int JsGetPropertyIdFromName(string name,out IntPtr id);
+    [DllImport("Chakra.dll")] static extern int JsGetProperty(IntPtr obj,IntPtr id,out IntPtr value);
+    [DllImport("Chakra.dll")] static extern int JsConvertValueToString(IntPtr value,out IntPtr str);
+    [DllImport("Chakra.dll")] static extern int JsStringToPointer(IntPtr value,out IntPtr ptr,out UIntPtr length);
+    static void Check(int status){if(status!=0)throw new Exception("JSRT error 0x"+status.ToString("x"));}
+    static string Property(IntPtr obj,string name){
+        IntPtr id,v,s,p;UIntPtr len;
+        Check(JsGetPropertyIdFromName(name,out id));
+        Check(JsGetProperty(obj,id,out v));
+        Check(JsConvertValueToString(v,out s));
+        Check(JsStringToPointer(s,out p,out len));
+        return Marshal.PtrToStringUni(p,(int)len);
     }
-    [DllImport("user32.dll")]
-    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
-
+    static int Syntax(string[] args) {
+        IntPtr runtime,context,value;
+        Check(JsCreateRuntime(0,IntPtr.Zero,out runtime));
+        Check(JsCreateContext(runtime,out context));
+        Check(JsSetCurrentContext(context));
+        int errors=0;
+        for(int i=1;i<args.Length;i++){
+            string code=File.ReadAllText(args[i]);
+            int result=JsParseScript(code,(UIntPtr)i,args[i],out value);
+            if(result==0){Console.WriteLine("PASS Chakra parse "+args[i]);continue;}
+            errors++;
+            IntPtr error;
+            Check(JsGetAndClearException(out error));
+            string line=Property(error,"line"),column=Property(error,"column");
+            Console.WriteLine("FAIL Chakra parse "+args[i]+" "+Property(error,"message")+" line "+line+" column "+column);
+            int l,c;
+            if(int.TryParse(line,out l)&&int.TryParse(column,out c)){
+                string row=code.Split('\n')[l];int a=Math.Max(0,c-65);
+                Console.WriteLine(row.Substring(a,Math.Min(130,row.Length-a)));
+            }
+        }
+        return errors;
+    }
     static WebViewControlProcess process;
-    static WindowsXamlManager manager;
-    static DesktopWindowXamlSource island;
     static int requests;
     static string Data(string file){
         return Convert.ToBase64String(File.ReadAllBytes(file));
@@ -40,34 +71,19 @@ internal static class LegacyEdge {
         System.Threading.Interlocked.Increment(ref requests);
         return new HttpResponseMessage(HttpStatusCode.Forbidden);
     }
-    static async Task<int> Run(Form host,bool xaml,string html) {
+    static async Task<int> Run(Form host,string html) {
         Func<string> title;
         Action<string> navigate;
-        if(!xaml){
-            process=new WebViewControlProcess();
-            var operation=process.CreateWebViewControlAsync(host.Handle.ToInt64(),new Windows.Foundation.Rect(0,0,1320,800));
-            while(operation.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(50);
-            var view=operation.GetResults();
-            view.WebResourceRequested+=(s,e)=>e.Response=Deny();
-            view.Settings.IsJavaScriptEnabled=true;
-            view.IsVisible=true;
-            view.NavigationCompleted+=(s,e)=>Console.WriteLine("Navigation "+e.IsSuccess+" "+e.WebErrorStatus);
-            title=()=>view.DocumentTitle;
-            navigate=view.NavigateToString;
-        } else {
-            manager=WindowsXamlManager.InitializeForCurrentThread();
-            island=new DesktopWindowXamlSource();
-            var native=(IDesktopWindowXamlSourceNative)(object)island;
-            native.AttachToWindow(host.Handle);
-            SetWindowPos(native.get_WindowHandle(),IntPtr.Zero,0,0,1320,800,0x0040);
-            var view=new XView(Windows.UI.Xaml.Controls.WebViewExecutionMode.SameThread);
-            view.WebResourceRequested+=(s,e)=>e.Response=Deny();
-            view.Settings.IsJavaScriptEnabled=true;
-            view.NavigationCompleted+=(s,e)=>Console.WriteLine("Navigation "+e.IsSuccess+" "+e.WebErrorStatus);
-            island.Content=view;
-            title=()=>view.DocumentTitle;
-            navigate=view.NavigateToString;
-        }
+        process=new WebViewControlProcess();
+        var operation=process.CreateWebViewControlAsync(host.Handle.ToInt64(),new Windows.Foundation.Rect(0,0,1320,800));
+        while(operation.Status==Windows.Foundation.AsyncStatus.Started)await Task.Delay(50);
+        var view=operation.GetResults();
+        view.WebResourceRequested+=(s,e)=>e.Response=Deny();
+        view.Settings.IsJavaScriptEnabled=true;
+        view.IsVisible=true;
+        view.NavigationCompleted+=(s,e)=>Console.WriteLine("Navigation "+e.IsSuccess+" "+e.WebErrorStatus);
+        title=()=>view.DocumentTitle;
+        navigate=view.NavigateToString;
         navigate("<!doctype html><title>init</title><script>document.title=navigator.userAgent</script>");
         string ua="";
         for(int i=0;i<65;i++){
@@ -95,11 +111,17 @@ internal static class LegacyEdge {
     }
     [STAThread]
     static void Main(string[] args) {
+        if(args[0]=="syntax"){Environment.Exit(Syntax(args));return;}
+        if(args.Length>2){
+            var log=new StreamWriter(args[2]){AutoFlush=true};
+            Console.SetOut(log);Console.SetError(log);
+        }
+        Console.WriteLine("WebView test process started");
         string html=TestPage(args[1]);
         var host=new Form();
         host.ClientSize=new System.Drawing.Size(1320,800);
         host.Shown+=async delegate {
-            try{Environment.Exit(await Run(host,args[0]=="xaml",html));}
+            try{Environment.Exit(await Run(host,html));}
             catch(Exception ex){Console.Error.WriteLine(ex);Environment.Exit(3);}
         };
         Application.Run(host);
