@@ -8,7 +8,7 @@ using System.Linq;
 
 namespace PrintStudio.Setup {
     internal static class Payload {
-        internal const string Title="Print Studio 5.5.2";
+        internal const string Title="Print Studio 5.7.0";
         static readonly string[] Files={
             "PrintStudio.exe","WebView2Loader.dll","Microsoft.Web.WebView2.WinForms.dll",
             "Microsoft.Web.WebView2.Core.dll","WebView2-LICENSE.txt","WebView2-NOTICE.txt"

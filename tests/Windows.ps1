@@ -46,7 +46,7 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
         $path=Join-Path $PWD 'out\queue-test.pdf'
         $doc.PrinterSettings.PrintFileName=$path
         $doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
-        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5.2',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
+        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.7.0',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
         $doc.Print()
         for ($i=0;$i -lt 40 -and !(Test-Path $path);$i++) { Start-Sleep -Milliseconds 500 }
         Start-Sleep -Seconds 2
@@ -72,7 +72,17 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
             if (!$content.StartsWith('%PDF-') -or !$content.Contains('%%EOF')) { throw 'Incomplete picker output.' }
             Write-TestSummary 'PASS - Studio picker destination, rejected input queues, unchanged Windows default and actual PDF output'
         } finally { Remove-Printer -Name $name }
-    } finally { Remove-PrinterPort -Name $outputPath }
+    } finally {
+        # Some hosted images reject backslashes in a file port during
+        # removal. Only an unused port on this disposable VM may remain.
+        try {
+            Remove-PrinterPort -Name $outputPath -ErrorAction Stop
+        } catch {
+            if ($_.FullyQualifiedErrorId -notmatch '0x80070709') { throw }
+            if (Get-Printer | Where-Object { $_.PortName -eq $outputPath }) { throw }
+            Write-Warning 'The file port is unused. The hosted VM teardown will discard it (0x80070709).'
+        }
+    }
 } else {
     Write-TestSummary 'SKIPPED - server image lacks the Microsoft Print To PDF driver or PORTPROMPT port'
     Write-Warning 'Virtual printer creation was not verified.'
