@@ -219,6 +219,156 @@ class Workspace(unittest.TestCase):
         p.click("#inspectJob")
         expect(p.locator("[data-check=crop]")).to_have_count(0)
 
+    def poster_fixture(self):
+        p = self.p
+        with fitz.open() as doc:
+            page = doc.new_page(width=400, height=580)
+            for n, rgb in enumerate(((0.9, 0.2, 0.2), (0.1, 0.7, 0.3),
+                                     (0.1, 0.3, 0.8), (1, 0.7, 0))):
+                x, y = n % 2 * 200, n // 2 * 290
+                page.draw_rect((x, y, x + 200, y + 290), color=None, fill=rgb)
+                page.insert_text((x + 50, y + 145), f"Tile {n+1}", fontsize=28, color=(1, 1, 1))
+            doc.new_page(width=400, height=580).insert_text((75, 70), "Second page")
+            data = doc.tobytes()
+        p.set_input_files("#file", {"name": "poster.pdf", "mimeType": "application/pdf", "buffer": data})
+        expect(p.locator("#fname")).to_have_text("poster.pdf")
+        p.click("[data-format=poster]")
+        expect(p.locator("#total")).to_have_text("8")
+
+    def test_poster_source_map_and_separate_sheets(self):
+        p = self.p
+        self.poster_fixture()
+        p.click("#showSource")
+        expect(p.locator("#lensBoard > canvas")).to_be_visible()
+        expect(p.locator(".mapCell")).to_have_count(4)
+        expect(p.locator(".overlapBand")).to_have_count(2)
+        expect(p.locator("#sheets")).to_be_hidden()
+        self.shot("poster-map")
+        p.click("#showLayout")
+        expect(p.locator(".tilePiece canvas")).to_have_count(4)
+        self.shot("poster-pieces")
+        # Physical grid goes left-to-right in the Hebrew UI, just like placement().
+        boxes = [b.bounding_box() for b in p.locator(".tilePiece").all()]
+        self.assertLess(boxes[0]["x"], boxes[1]["x"])
+        self.assertLess(boxes[0]["y"], boxes[2]["y"])
+        colors = p.locator(".tilePiece canvas").evaluate_all("""els=>els.map(c=>Array.from(
+            c.getContext('2d').getImageData(c.width/3,c.height/3,1,1).data).slice(0,3))""")
+        for actual, expected in zip(colors, [(230, 51, 51), (26, 179, 77), (26, 77, 204), (255, 179, 0)]):
+            self.assertLess(max(abs(a-b) for a, b in zip(actual, expected)), 6)
+        p.click(".tilePiece[data-sheet='2']")
+        expect(p.locator("#jump")).to_have_value("3")
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        p.click("#showSource")
+        expect(p.locator(".mapCell[data-active]")).to_have_attribute("data-sheet", "2")
+        p.click("#itemNext")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 2")
+        expect(p.locator(".mapCell").first).to_have_attribute("data-sheet", "4")
+        p.click(".mapCell[data-sheet='7']")
+        expect(p.locator("#jump")).to_have_value("8")
+        expect(p.locator("#showSheet")).to_have_attribute("aria-pressed", "true")
+
+    def test_poster_grid_change_selection_zoom_and_mobile(self):
+        p = self.p
+        self.poster_fixture()
+        p.click("#showSource")
+        p.click("#itemNext")
+        p.fill("#fastTx", "3")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 2")
+        expect(p.locator("#jump")).to_have_value("7")
+        expect(p.locator(".mapCell")).to_have_count(6)
+        p.click("[data-tab=layout]")
+        p.fill("#overlap", "0")
+        expect(p.locator(".overlapBand")).to_have_count(0)
+        p.select_option("#scope", "some")
+        p.fill("#pick", "8,9")
+        expect(p.locator(".mapCell[data-omitted]")).to_have_count(4)
+        p.click("#showLayout")
+        expect(p.locator(".tilePiece canvas")).to_have_count(6)
+        p.click("#plus")
+        expect(p.locator("#fit")).to_have_text("125%")
+        p.click("#fit")
+        p.set_viewport_size({"width": 320, "height": 640})
+        expect(p.locator("#itemNext")).to_be_disabled()
+        self.shot("poster-small")
+        self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"), 320)
+        self.assertLessEqual(p.locator("#lensBoard").bounding_box()["width"], 320)
+        self.assertEqual(len(self.export()), 2)
+        expect(p.locator("#pick")).to_have_value("8,9")
+        p.click("#showSource")
+        p.click("#showSheet")
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        expect(p.locator("#jump")).to_have_value("7")
+
+    def test_source_navigation_and_sheet_link(self):
+        p = self.p
+        self.load()
+        p.click("[data-mode=regular]")
+        p.click("#showSource")
+        expect(p.locator(".plainSource canvas")).to_be_visible()
+        p.click("#itemNext")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 2")
+        expect(p.locator("#jump")).to_have_value("1")
+        p.click(".plainSource")
+        expect(p.locator("[data-view=back]")).to_have_attribute("aria-pressed", "true")
+        p.click("[data-format=doc]")
+        p.click("[data-mode=single]")
+        p.click("[data-pages=custom]")
+        p.fill("#qrange", "4,1,3")
+        p.click("#showSource")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 4")
+        p.click("#itemNext")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 1")
+        expect(p.locator("#jump")).to_have_value("2")
+        self.assertEqual(self.export(), [["4"], ["1"], ["3"]])
+
+    def test_folded_booklet_reading_order(self):
+        p = self.p
+        self.load(7)
+        p.click("[data-format=book]")
+        p.click("#showLayout")
+        pages = lambda: p.locator(".cellProof").evaluate_all("els=>els.map(e=>e.dataset.page)")
+        self.assertEqual(pages(), ["1"])
+        p.click("#itemNext")
+        expect(p.locator(".cellProof canvas")).to_have_count(2)
+        self.assertEqual(pages(), ["3", "2"])
+        self.shot("booklet-spread")
+        p.click(".cellProof[data-page='3']")
+        expect(p.locator("#jump")).to_have_value("2")
+        expect(p.locator("[data-view=front]")).to_have_attribute("aria-pressed", "true")
+        p.click("#first")
+        p.select_option("#quickBind", "l")
+        p.select_option("#quickSig", "1")
+        p.click("#showLayout")
+        p.click("#itemNext")
+        self.assertEqual(pages(), ["2", "3"])
+        p.click("#itemNext")
+        self.assertEqual(pages(), ["4", "5"])
+        p.click("#itemNext")
+        p.click("#itemNext")
+        self.assertEqual(pages(), [""])
+        expect(p.locator("#itemNext")).to_be_disabled()
+
+    def test_cards_are_paired_by_physical_flip(self):
+        p = self.p
+        self.load()
+        p.click("[data-format=card]")
+        for mode, back in (("pair", "2"), ("split", "3"), ("common", "4"), ("same", "1")):
+            with self.subTest(mode=mode):
+                p.select_option("#cardMapping", mode)
+                p.click("#showLayout")
+                expect(p.locator(".cellProof canvas")).to_have_count(2)
+                expect(p.locator(".cellProof[data-side=front]")).to_have_attribute("data-page", "1")
+                expect(p.locator(".cellProof[data-side=back]")).to_have_attribute("data-page", back)
+                p.click("#itemNext")
+                expect(p.locator(".cellProof[data-side=front]")).to_have_attribute("data-page", "3" if mode=="pair" else "2")
+                p.click("#showSheet")
+        p.click("#showLayout")
+        p.click("[data-tab=layout]")
+        p.select_option("#edge", "short")
+        expect(p.locator(".cellProof[data-side=back]")).to_have_attribute("data-slot", "2")
+        p.click(".cellProof[data-side=back]")
+        expect(p.locator("[data-view=back]")).to_have_attribute("aria-pressed", "true")
+
     def test_builtin_presets_on_twelve_pages(self):
         # Reference output of the built-in 5.5.2 layouts. New presets can coexist.
         expected = {
