@@ -29,22 +29,40 @@ namespace PrintStudio {
          var name=Studio.Preferred();
          if(options!=null&&options.PrinterName!=name)options=null;
          if(String.IsNullOrWhiteSpace(name)){Send("device|{}");return;}
-         var json=await Task.Run(()=>{
+         var json=await Task.Run(()=>ReadDevice(name,true));
+         if(gen==deviceGeneration)Send("device|"+json);
+      }catch{if(gen==deviceGeneration)Send("device|{}");}
+   }
+   static string ReadDevice(string name,bool withTargets){
             var p=new PrinterSettings{PrinterName=name};
             if(!p.IsValid)throw new Exception();
             return new JavaScriptSerializer().Serialize(new{
-              name,targets=Studio.Targets(),duplex=p.CanDuplex,color=p.SupportsColor,limit=p.MaximumCopies,
+              name,targets=withTargets?Studio.Targets():null,duplex=p.CanDuplex,color=p.SupportsColor,limit=p.MaximumCopies,
               trays=p.PaperSources.Cast<PaperSource>().GroupBy(x=>x.RawKind).Select(g=>new{id="id:"+g.Key,label=g.First().SourceName}).ToArray(),
               resolutions=p.PrinterResolutions.Cast<PrinterResolution>().GroupBy(ResolutionID).Select(g=>new{id=g.Key,label=RLabel(g.First())}).ToArray(),
               paper=p.PaperSizes.Cast<PaperSize>().Where(q=>q.Width>117&&q.Height>117&&q.Width<3938&&q.Height<3938)
                 .Select(q=>new{w=Math.Round(q.Width*.254,1),h=Math.Round(q.Height*.254,1),label=q.PaperName}).ToArray()
             });
-         });
-         if(gen==deviceGeneration)Send("device|"+json);
-      }catch{if(gen==deviceGeneration)Send("device|{}");}
    }
-   void EditDriver(){
-      string name=Studio.Preferred();Studio.Verify(name);
+   // Querying a candidate printer never changes the window or user preference.
+   async Task ProbePrinter(string message){
+      var args=message.Split('|');
+      int id;
+      if(args.Length!=3||!Int32.TryParse(args[1],out id)||id<1)return;
+      string response="probe|"+id.ToString(CultureInfo.InvariantCulture)+"|";
+      try{
+         string json=await Task.Run(()=>{
+            if(args[2].Length==0){
+               var names=Studio.Targets();
+               return new JavaScriptSerializer().Serialize(new {targets=names,preferred=Studio.Preferred(names)});
+            }
+            return ReadDevice(Studio.RequireTarget(Uri.UnescapeDataString(args[2])),false);
+         });
+         Send(response+json);
+      }catch{Send(response+"{}");}
+   }
+   void EditDriver(string name=null){
+      name=Studio.RequireTarget(name??Studio.Preferred());
       var ps=options!=null&&options.PrinterName==name?options:new PrinterSettings{PrinterName=name};
       IntPtr hp;
       if(!DeviceOpen(name,out hp,IntPtr.Zero))throw new Exception("אין גישה למאפייני המדפסת.");
@@ -52,7 +70,7 @@ namespace PrintStudio {
         var h=ps.GetHdevmode();
         try{
           int size=PropertiesDialog(Handle,hp,name,IntPtr.Zero,IntPtr.Zero,0);
-          if(size<1||GlobalSize(h).ToUInt64()<(ulong)size)throw new Exception("פתחו את מאפייני המדפסת דרך חלון ההדפסה.");
+          if(size<1||GlobalSize(h).ToUInt64()<(ulong)size)throw new Exception("מנהל ההתקן לא סיפק נתוני מדפסת תקינים. בדקו את הגדרות ההתקן.");
           var ptr=GlobalLock(h);
           if(ptr==IntPtr.Zero)throw new Exception("אין גישה להגדרות.");
           int result;

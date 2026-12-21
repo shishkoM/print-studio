@@ -8,7 +8,7 @@
  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
  xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
  IgnorableNamespaces="uap uap10 uap11 desktop rescap printsupport printsupport2">
- <Identity Name="Local.PrintStudio5.Preview" Version="5.5.1.0" ProcessorArchitecture="x64"
+ <Identity Name="Local.PrintStudio5.Preview" Version="5.5.2.0" ProcessorArchitecture="x64"
    Publisher="CN=Print Studio Preview, OID.2.25.311729368913984317654407730594956997722=1"/>
  <Properties>
   <DisplayName>Print Studio 5</DisplayName>

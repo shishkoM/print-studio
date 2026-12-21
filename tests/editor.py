@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 import fitz
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://printstudio.invalid/index.html"
@@ -73,7 +73,7 @@ def run(browser):
     page.wait_for_selector("#skipProblem")
     assert page.inner_text("#fname") == "source.docx"
     page.click("#skipProblem")
-    page.wait_for_function("document.getElementById('fname').innerText === 'next.docx'")
+    expect(page.locator("#fname")).to_have_text("next.docx")
     with fitz.open() as mini:
         for name in ("One", "Two"):
             for n in range(3):
@@ -88,9 +88,9 @@ def run(browser):
     ])
     page.wait_for_selector("#jumpToNewSheet")
     page.click("[data-mode=regular]")
-    page.wait_for_function("document.getElementById('total').innerText === '3'")
+    expect(page.locator("#total")).to_have_text("3")
     page.click("#jumpToNewSheet")
-    page.wait_for_function("document.getElementById('total').innerText === '4'")
+    expect(page.locator("#total")).to_have_text("4")
     page.click("#chooseOutput")
     page.click("#sheetSide [data-face=back]")
     page.wait_for_selector("#outputTiles canvas")

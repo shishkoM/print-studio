@@ -46,13 +46,33 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
         $path=Join-Path $PWD 'out\queue-test.pdf'
         $doc.PrinterSettings.PrintFileName=$path
         $doc.PrintController=New-Object System.Drawing.Printing.StandardPrintController
-        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5.1',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
+        $doc.add_PrintPage({param($sender,$page) $page.Graphics.DrawString('Print Studio 5.5.2',[System.Drawing.SystemFonts]::DefaultFont,[System.Drawing.Brushes]::Black,40,40)})
         $doc.Print()
         for ($i=0;$i -lt 40 -and !(Test-Path $path);$i++) { Start-Sleep -Milliseconds 500 }
         Start-Sleep -Seconds 2
         if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path),0,5) -ne '%PDF-') { throw 'PDF rendering failed' }
         Write-TestSummary 'PASS - real test page through the PDF queue'
     } finally { $doc.Dispose() }
+    # Exercise the editor's own output path against an isolated file port.
+    $outputPath = Join-Path $env:RUNNER_TEMP 'studio-picker-result.pdf'
+    $name = 'Studio Output Test'
+    Add-PrinterPort -Name $outputPath
+    try {
+        Add-Printer -Name $name -DriverName $driver.Name -PortName $outputPath
+        try {
+            Copy-Item .\out\Portable\*.dll .\out\
+            & .\out\TestOutput.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Application output test failed.' }
+            for ($i=0; $i -lt 50; $i++) {
+                if ((Test-Path $outputPath) -and (Get-Item $outputPath).Length -gt 100) { break }
+                Start-Sleep -Milliseconds 400
+            }
+            Start-Sleep -Seconds 2
+            $content = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($outputPath))
+            if (!$content.StartsWith('%PDF-') -or !$content.Contains('%%EOF')) { throw 'Incomplete picker output.' }
+            Write-TestSummary 'PASS - Studio picker destination, rejected input queues, unchanged Windows default and actual PDF output'
+        } finally { Remove-Printer -Name $name }
+    } finally { Remove-PrinterPort -Name $outputPath }
 } else {
     Write-TestSummary 'SKIPPED - server image lacks the Microsoft Print To PDF driver or PORTPROMPT port'
     Write-Warning 'Virtual printer creation was not verified.'

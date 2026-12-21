@@ -14,7 +14,7 @@ using System.Collections.Generic;
 using System.Linq;
 [assembly: AssemblyTitle("Print Studio")]
 [assembly: AssemblyDescription("Local print layout editor for Windows")]
-[assembly: AssemblyVersion("5.5.1.0")]
+[assembly: AssemblyVersion("5.5.2.0")]
 namespace PrintStudio {
  internal static class Studio {
     internal const string Queue="Print Studio 5", PdfQueue="Print Studio 5 (PDF)", Key=@"Software\PrintStudioDesk";
@@ -71,18 +71,62 @@ namespace PrintStudio {
        }finally{ClosePrinter(h);}
     }
     internal static bool IsUs(string printer){
-       return String.IsNullOrWhiteSpace(printer)||printer.Equals(Queue,StringComparison.OrdinalIgnoreCase)||printer.Equals("Print Studio",StringComparison.OrdinalIgnoreCase)||printer.StartsWith(Queue+" (",StringComparison.OrdinalIgnoreCase)||printer.EndsWith("\\"+Queue,StringComparison.OrdinalIgnoreCase);
+       if(String.IsNullOrWhiteSpace(printer))return true;
+       string leaf=printer.Substring(printer.LastIndexOf('\\')+1).Trim();
+       return leaf.Equals(Queue,StringComparison.OrdinalIgnoreCase)
+           ||leaf.Equals("Print Studio",StringComparison.OrdinalIgnoreCase)
+           ||leaf.StartsWith(Queue+" (",StringComparison.OrdinalIgnoreCase);
+    }
+    static bool InputPort(string port){
+       return !String.IsNullOrEmpty(port) &&
+              (port.StartsWith("Local.PrintStudio5.Preview_",StringComparison.OrdinalIgnoreCase) ||
+               port.IndexOf("printstudio5:",StringComparison.OrdinalIgnoreCase)>=0 ||
+               port.IndexOf(@"\PrintStudioDesk\Inbox\",StringComparison.OrdinalIgnoreCase)>=0 ||
+               port.IndexOf(@"\PrintStudioDesk5\Inbox\",StringComparison.OrdinalIgnoreCase)>=0);
+    }
+    // Discover renamed local input queues in a single spooler call. Do not
+    // open every network printer while populating the picker.
+    [StructLayout(LayoutKind.Sequential)]
+    struct LocalQueue { public IntPtr Name,Port; public uint Attributes,DeviceTimeout,RetryTimeout; }
+    [DllImport("winspool.drv", EntryPoint="EnumPrintersW", ExactSpelling=true, SetLastError=true)]
+    static extern bool EnumLocal(uint flags,IntPtr server,uint level,IntPtr data,uint size,out uint needed,out uint count);
+    static HashSet<string> InputNames(){
+       var blocked=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+       uint bytes,count,needed;
+       EnumLocal(2,IntPtr.Zero,5,IntPtr.Zero,0,out bytes,out count);
+       if(bytes==0||bytes>16777216)return blocked;
+       var buffer=Marshal.AllocHGlobal((int)bytes);
+       try{
+          int size=Marshal.SizeOf(typeof(LocalQueue));
+          if(EnumLocal(2,IntPtr.Zero,5,buffer,bytes,out needed,out count)&&count<=bytes/size){
+             for(int index=0;index<count;index++){
+                var item=(LocalQueue)Marshal.PtrToStructure(IntPtr.Add(buffer,index*size),typeof(LocalQueue));
+                if(InputPort(Marshal.PtrToStringUni(item.Port)))blocked.Add(Marshal.PtrToStringUni(item.Name));
+             }
+          }
+       }finally{Marshal.FreeHGlobal(buffer);}
+       return blocked;
     }
     internal static void Verify(string printer){
        if(IsUs(printer))throw new Exception("בחרו מדפסת יעד אחרת. שליחה בחזרה ל־Print Studio חסומה.");
        var port=GetPort(printer);
        if(string.IsNullOrEmpty(port))throw new Exception("לא ניתן לוודא את יציאת המדפסת. בדקו את החיבור ובחרו מדפסת זמינה.");
-       if(port.IndexOf("printstudio5:",StringComparison.OrdinalIgnoreCase)>=0||(!port.Equals("PORTPROMPT:",StringComparison.OrdinalIgnoreCase)&&String.Equals(GetPort(Queue),port,StringComparison.OrdinalIgnoreCase))||port.IndexOf(@"\PrintStudioDesk\Inbox\",StringComparison.OrdinalIgnoreCase)>=0)
+       if(InputPort(port)||(!port.Equals("PORTPROMPT:",StringComparison.OrdinalIgnoreCase)&&String.Equals(GetPort(Queue),port,StringComparison.OrdinalIgnoreCase)))
            throw new Exception("אי אפשר להדפיס אל יציאת הקלט של הסטודיו.");
     }
-    internal static string[] Targets(){return PrinterSettings.InstalledPrinters.Cast<string>().Where(n=>!IsUs(n)).ToArray();}
-    internal static string Preferred(){
-        var targets=Targets();
+    internal static string[] Targets(){
+       var blocked=InputNames();
+       return PrinterSettings.InstalledPrinters.Cast<string>().Where(n=>!IsUs(n)&&!blocked.Contains(n))
+         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    internal static string RequireTarget(string name){
+       if(IsUs(name)||!Targets().Contains(name))
+           throw new InvalidOperationException("מדפסת הפלט אינה זמינה. רעננו את הרשימה ובחרו מדפסת אחרת.");
+       Verify(name);
+       return name;
+    }
+    internal static string Preferred(string[] targets=null){
+        if(targets==null)targets=Targets();
         string saved;using(var k=Registry.CurrentUser.OpenSubKey(Key))saved=k?.GetValue("Target") as string;
         if(targets.Contains(saved))return saved;
         var def=new PrinterSettings().PrinterName;

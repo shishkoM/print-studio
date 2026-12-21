@@ -25,12 +25,13 @@ namespace PrintStudio {
    MemoryStream part;
    int count;
    long bytes;
-   bool fit;
+   bool fit,rememberOutput;
+   string confirmedOutput;
    List<byte[]> images=new List<byte[]>();
    public Window(Workbench app,string pending){
       this.app=app;job=pending;
-      Text="Print Studio 5.5.1  |  סטודיו להדפסה";
-      if(job!=null)Text="Print Studio 5.5.1    |    "+Incoming.Label(job);
+      Text="Print Studio 5.5.2  |  סטודיו להדפסה";
+      if(job!=null)Text="Print Studio 5.5.2    |    "+Incoming.Label(job);
       Width=1350;Height=870;MinimumSize=new Size(770,590);StartPosition=FormStartPosition.CenterScreen;WindowState=FormWindowState.Maximized;
       Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
       view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};
@@ -149,6 +150,12 @@ namespace PrintStudio {
          }catch{Send("queuecheck|error");}
          return;
        }
+       if(msg.StartsWith("probe|",StringComparison.Ordinal)){await ProbePrinter(msg);return;}
+       if(msg.StartsWith("properties|",StringComparison.Ordinal)){
+          try{EditDriver(Uri.UnescapeDataString(msg.Substring(11)));}
+          catch(Exception ex){Studio.Alert(ex.Message);}
+          return;
+       }
        if(msg=="driver"){EditDriver();return;}
        if(msg=="refresh"){UpdateTarget();return;}
        if(msg=="choose"){Studio.Choose(this);UpdateTarget();return;}
@@ -163,8 +170,7 @@ namespace PrintStudio {
        if(spooling)return;
        if(msg=="abort"){ResetPrint();return;}
        if(msg.StartsWith("print|",StringComparison.Ordinal)){
-          ResetPrint();bool accepted=Prepare(msg.Split('|'));
-          if(!accepted)ResetPrint();Send(accepted?"ok|accepted":"ok|cancel");return;
+          ResetPrint();Prepare(msg.Split('|'));Send("ok|accepted");return;
        }
        if(printDoc==null)return;
        if(msg.StartsWith("page|",StringComparison.Ordinal)){
@@ -180,10 +186,17 @@ namespace PrintStudio {
        }
        if(msg=="commit"){
          if(images.Count!=count||part.Length!=0)throw new Exception("מספר העמודים שהתקבל שונה מהכמות המבוקשת.");
-         Studio.Verify(printDoc.PrinterSettings.PrinterName);
+         VerifyOutput();
          spooling=true;
          try{await Task.Run(()=>printDoc.Print());}finally{spooling=false;}
-         Send("ok|");ResetPrint();return;
+         // The spooler accepted the job. A preference write failure must not
+         // turn a successful print into a retry and duplicate the job.
+         bool saved=true;
+         if(rememberOutput)try{Studio.Remember(confirmedOutput);}catch{saved=false;}
+         bool refresh=rememberOutput&&saved;
+         ResetPrint();Send(saved?"ok|":"ok|unsaved");
+         if(refresh)UpdateTarget();
+         return;
        }
      }catch(Exception ex){
        ResetPrint();
@@ -193,25 +206,34 @@ namespace PrintStudio {
    }
    void ResetPrint(){
       if(spooling)return;
+      confirmedOutput=null;rememberOutput=false;
       part?.Dispose();part=null;images.Clear();printDoc?.Dispose();printDoc=null;bytes=0;count=0;
    }
    static double SizeArg(string s){
       double x=double.Parse(s,CultureInfo.InvariantCulture);
       if(!(x>=29.99&&x<=1000.1))throw new Exception("מידת הנייר לא נתמכת.");return x;
    }
-   bool Prepare(string[] a){
-      bool direct=a.Length==12;
-      if(a.Length!=10&&a.Length!=11&&!direct)throw new Exception("בקשה לא תקינה.");
+   void VerifyOutput(){
+      var settings=printDoc.PrinterSettings;
+      if(settings.PrintToFile||!settings.IsValid||
+          !String.Equals(settings.PrinterName,confirmedOutput,StringComparison.OrdinalIgnoreCase))
+         throw new Exception("יעד ההדפסה השתנה. בחרו שוב את המדפסת בסטודיו.");
+      Studio.RequireTarget(confirmedOutput);
+   }
+   void Prepare(string[] a){
+      if(a.Length!=13||!(new[]{"direct","once","save","once-driver","save-driver"}).Contains(a[12]))
+          throw new Exception("יש לאשר מדפסת פלט בסטודיו.");
+      bool direct=a[12]=="direct";
+      bool driverDuplex=a[12].EndsWith("-driver",StringComparison.Ordinal);
+      rememberOutput=a[12]=="save"||a[12]=="save-driver";
       count=int.Parse(a[1]);if(count<1||count>12000)throw new Exception("מספר עמודים לא תקין.");
       double w=SizeArg(a[2]),h=SizeArg(a[3]);fit=a[8]=="fit";
-      var target=Studio.Preferred();
-      if(string.IsNullOrEmpty(target))throw new Exception("אין מדפסת יעד אחרת. בחרו ייצוא ל־PDF או חברו מדפסת.");
-      if(direct&&!String.Equals(Uri.UnescapeDataString(a[11]),target,StringComparison.Ordinal)){
+      string target=confirmedOutput=Studio.RequireTarget(Uri.UnescapeDataString(a[11]));
+      if(direct&&!String.Equals(Studio.Preferred(),target,StringComparison.Ordinal)){
          UpdateTarget();throw new Exception("מדפסת הפלט השתנתה. בדקו את היעד ובחרו שוב בהדפסה.");
       }
-      Studio.Verify(target);
-      printDoc=new PrintDocument{DocumentName="Print Studio",PrintController=new StandardPrintController(),OriginAtMargins=false};
-      var ps=printDoc.PrinterSettings;ps.PrinterName=target;
+      var ps=new PrinterSettings{PrinterName=target};
+      printDoc=new PrintDocument{PrinterSettings=ps,DocumentName="Print Studio",PrintController=new StandardPrintController(),OriginAtMargins=false};
       if(!ps.IsValid)throw new Exception("המדפסת אינה זמינה כרגע.");
       if(options!=null&&options.PrinterName==target)ApplyDriver(options,ps,printDoc.DefaultPageSettings);
       int nx=(int)Math.Round(Math.Min(w,h)/.254),ny=(int)Math.Round(Math.Max(w,h)/.254);
@@ -220,42 +242,35 @@ namespace PrintStudio {
       if(paper!=null)set.PaperSize=paper;
       set.Landscape=w>h;set.Margins=new Margins(0,0,0,0);
       bool reqDuplex=a[4]!="none";
-      if(reqDuplex&&!ps.CanDuplex)direct=false;
+      if(reqDuplex&&!ps.CanDuplex&&!driverDuplex)
+         throw new Exception("אין אישור להדפסה דו־צדדית בהתקן זה. בדקו את מאפייני המדפסת בסטודיו.");
+      if(a[4]!="none"&&a[4]!="long"&&a[4]!="short")throw new Exception("כיוון ההיפוך אינו תקין.");
       if(ps.CanDuplex)ps.Duplex=a[4]=="long"?Duplex.Vertical:a[4]=="short"?Duplex.Horizontal:Duplex.Simplex;
-      ps.Copies=short.Parse(a[5]);ps.Collate=a[6]=="1";
+      short copies=short.Parse(a[5]);
+      if(copies<1||copies>999||(ps.MaximumCopies>0&&copies>ps.MaximumCopies))
+          throw new Exception("הכמות חורגת ממגבלת העותקים של המדפסת.");
+      ps.Copies=copies;ps.Collate=a[6]=="1";
       if(ps.SupportsColor)set.Color=a[7]=="1";
       if(a[9]!="default"){
          var kind=a[9]=="upper"?PaperSourceKind.Upper:a[9]=="lower"?PaperSourceKind.Lower:PaperSourceKind.Manual;
          var src=ps.PaperSources.Cast<PaperSource>().FirstOrDefault(x=>a[9].StartsWith("id:")?a[9]=="id:"+x.RawKind:x.Kind==kind);
          if(src!=null)set.PaperSource=src;
-         else if(direct)throw new Exception("המגש אינו זמין. בחרו מגש אחר או לחצו על הדפסה רגילה.");
-         else if(!Studio.Confirm("המגש המבוקש אינו מופיע במנהל ההתקן. להמשיך לבחירת מדפסת ומגש בחלון ההדפסה?"))return false;
+         else throw new Exception("המגש אינו זמין. בחרו מגש אחר בחלון הסטודיו.");
       }
-      if(a.Length>=11&&a[10]!="default"){
+      if(a[10]!="default"){
          var res=ps.PrinterResolutions.Cast<PrinterResolution>().FirstOrDefault(x=>ResolutionID(x)==a[10]);
-         if(res!=null)set.PrinterResolution=res;
-         else if(direct)throw new Exception("הרזולוציה אינה זמינה. בחרו איכות אחרת או לחצו על הדפסה רגילה.");
-         else if(!Studio.Confirm("הרזולוציה אינה זמינה. להמשיך לבחירה בחלון המדפסת?"))return false;
+         if(res==null)throw new Exception("הרזולוציה אינה זמינה. בחרו איכות אחרת בחלון הסטודיו.");
+         set.PrinterResolution=res;
       }
-      if(direct){
-        if(paper==null)throw new Exception("גודל הנייר אינו זמין. בחרו גודל נתמך או לחצו על הדפסה רגילה.");
-        if(ps.MaximumCopies>0&&int.Parse(a[5])>ps.MaximumCopies)throw new Exception("מספר העותקים חורג ממגבלת המדפסת.");
-        if(ps.Copies!=short.Parse(a[5]))throw new Exception("המדפסת שינתה את מספר העותקים. עברו להדפסה רגילה.");
-        
-      }else using(var dialog=new PrintDialog{Document=printDoc,AllowCurrentPage=false,AllowPrintToFile=false,AllowSelection=false,AllowSomePages=false,UseEXDialog=true,PrintToFile=false}){
-        if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
-      }
-      ps=printDoc.PrinterSettings;set=printDoc.DefaultPageSettings;
-      if(!ps.IsValid||ps.PrintToFile)throw new Exception("נדרשת מדפסת פלט תקינה. לשמירה בקובץ בחרו ייצוא ל־PDF.");
-      Studio.Verify(ps.PrinterName);
+      if(paper==null)throw new Exception("גודל הנייר המבוקש אינו זמין במדפסת. בחרו נייר או מדפסת אחרת.");
+      if(ps.Copies!=copies)throw new Exception("מנהל ההתקן שינה את מספר העותקים. בדקו את מאפייני המדפסת.");
+      VerifyOutput();
       var issues=new List<string>();
       if(Math.Abs(set.Bounds.Width-w/.254)>5||Math.Abs(set.Bounds.Height-h/.254)>5)issues.Add("מידות הנייר או כיוון הנייר שונים מהתצוגה.");
       if(reqDuplex&&ps.CanDuplex&&ps.Duplex!=(a[4]=="long"?Duplex.Vertical:Duplex.Horizontal))
         issues.Add("ההדפסה הדו־צדדית או הקצה שנבחרו אינם תואמים לפריסה.");
       if(!reqDuplex&&ps.CanDuplex&&(ps.Duplex==Duplex.Horizontal||ps.Duplex==Duplex.Vertical))issues.Add("הוגדרה הדפסה דו־צדדית לפריסה חד־צדדית.");
-      if(issues.Count>0&&direct)throw new Exception(string.Join(" ",issues)+" בדקו את האפשרויות בחלון ההדפסה הרגיל.");
-      if(issues.Count>0&&!Studio.Confirm(string.Join("\n",issues)+"\nלהמשיך בכל זאת עם הגדרות המדפסת הנבחרת?"))return false;
-      Studio.Remember(ps.PrinterName);UpdateTarget();
+      if(issues.Count>0)throw new Exception(string.Join("\n",issues)+" בדקו את מאפייני המדפסת בסטודיו.");
       part=new MemoryStream();int printed=0;
       printDoc.PrintPage+=(s,e)=>{
         using(var png=new MemoryStream(images[printed],false))
@@ -273,7 +288,6 @@ namespace PrintStudio {
         }
         printed++;e.HasMorePages=printed<images.Count;
       };
-      return true;
    }
  }
 }

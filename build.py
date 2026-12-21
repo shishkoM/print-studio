@@ -44,6 +44,8 @@ if "script-src 'sha256-"+expected+"'" not in html:
 editor=out/'PrintStudio.exe'
 dlls=[wv/'lib/net462'/('Microsoft.Web.WebView2.'+s+'.dll') for s in ('Core','WinForms')]
 compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/Cards-Duplex-A4.html,studio.html'])
+if P('tests/Output.cs').is_file():
+    compile_cs(out/'TestOutput.exe',sorted(P('desktop').glob('*.cs'))+[P('tests/Output.cs')],dlls,['-main:PrintStudio.OutputTest'],False)
 # Always build both WinRT tasks from this checkout. The previous prebuilt
 # workflow only implemented the print job task.
 run('cargo','build','--manifest-path','psa/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')

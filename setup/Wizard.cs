@@ -32,7 +32,7 @@ namespace PrintStudio.Setup {
             body.Controls.Add(top);
             top.Controls.Add(new PictureBox{Bounds=new Rectangle(535,17,60,60),Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom});
             top.Controls.Add(new Label{Text="סטודיו להדפסה",Bounds=new Rectangle(150,8,365,47),Font=new Font("Segoe UI",21,FontStyle.Bold),ForeColor=Color.White});
-            top.Controls.Add(new Label{Text="Print Studio   /   5.5.1   /   Windows x64",RightToLeft=RightToLeft.No,TextAlign=ContentAlignment.MiddleRight,Bounds=new Rectangle(90,54,422,24),ForeColor=Color.FromArgb(164,231,218)});
+            top.Controls.Add(new Label{Text="Print Studio   /   5.5.2   /   Windows x64",RightToLeft=RightToLeft.No,TextAlign=ContentAlignment.MiddleRight,Bounds=new Rectangle(90,54,422,24),ForeColor=Color.FromArgb(164,231,218)});
             AddLabel("איך תרצו להעביר מסמכים לסטודיו?",104,33,13,true);
             pdf=Choice("עורך ומדפסת PDF מקומית",145,"שמירה בשם קובץ לבחירתכם. העורך יקרא קבצים מתיקיית Print Studio PDF. הוספת המדפסת דורשת אישור מנהל.");
             editor=Choice("עורך בלבד",231,"התקנה למשתמש הנוכחי ללא הרשאות מנהל. אפשר לפתוח מסמכים קיימים או להוסיף את מדפסת ה־PDF ידנית.");
