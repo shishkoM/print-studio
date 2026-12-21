@@ -21,14 +21,16 @@ jobs:
         run: |
           python -m pip install playwright==1.56.0 pymupdf==1.26.6
           echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Workspace, preflight and PDF output
+        run: python tests/workspace.py
       - name: Import, conversion, sheet selection and exported PDF
+        if: ${{ !cancelled() }}
         run: python tests/editor.py
       - name: Printer selection and simulated WebView2
         env:
           PICKER_SHOT: picker.png
+        if: ${{ !cancelled() }}
         run: python tests/PrintPicker.py
-      - name: Responsive workspace
-        run: python tests/workspace.py
       - uses: actions/upload-artifact@v7
         if: always()
         with:

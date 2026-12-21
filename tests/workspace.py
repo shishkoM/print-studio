@@ -1,33 +1,270 @@
-"""Exercise the standalone editor and capture responsive layouts without network access."""
+"""Regression tests against the real offline interface, PDF output and print DOM."""
+import base64
+import hashlib
 import os
+import re
+import unittest
 
+import fitz
 from playwright.sync_api import sync_playwright, expect
 
 from editor import ROOT, URL, HTML
 
 
-def run(browser):
-    page = browser.new_page(offline=True)
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.route(URL, lambda route: route.fulfill(body=HTML, content_type="text/html; charset=utf-8"))
-    page.set_default_timeout(10000)
-    page.goto(URL)
-    expect(page.locator("#frontCanvas canvas")).to_be_visible()
-    page.evaluate("document.fonts.ready")
-    for width, height in [(1440, 900), (1024, 720), (390, 844)]:
-        page.set_viewport_size({"width": width, "height": height})
-        page.screenshot(path=ROOT / f"out/screens/workspace-{width}.png", animations="disabled")
-        expect(page.locator("#choose")).to_be_visible()
-        expect(page.locator("#print")).to_be_enabled()
-    assert not errors, errors
-    page.close()
+def pdf_fixture(pages=4):
+    with fitz.open() as doc:
+        for i in range(1, pages + 1):
+            doc.new_page().insert_text((200, 300), f"SOURCE-{i}")
+        return {"name": "מסמך.pdf", "mimeType": "application/pdf", "buffer": doc.tobytes()}
+
+
+class Workspace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.api = sync_playwright().start()
+        cls.addClassCleanup(cls.api.stop)
+        cls.browser = cls.api.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.errors = []
+        page = self.browser.new_page(offline=True, viewport={"width": 1440, "height": 900})
+        self.addCleanup(page.close)
+        self.p = page
+        page.set_default_timeout(10000)
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.route(URL, lambda route: route.fulfill(body=HTML, content_type="text/html; charset=utf-8"))
+        page.goto(URL)
+        expect(page.locator("#frontCanvas canvas")).to_be_visible()
+        page.evaluate("document.fonts.ready")
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def shot(self, name):
+        self.p.screenshot(path=ROOT / f"out/screens/{name}.png", animations="disabled")
+
+    def load(self, n=4):
+        self.p.set_input_files("#file", pdf_fixture(n))
+        expect(self.p.locator("#total")).to_have_text(str(n))
+        expect(self.p.locator("#fname")).to_have_text("מסמך.pdf")
+
+    def export(self):
+        with self.p.expect_download(timeout=30000) as download:
+            self.p.click("#export")
+        with fitz.open(stream=download.value.path().read_bytes(), filetype="pdf") as doc:
+            return [re.findall(r"SOURCE-(\d+)", page.get_text()) for page in doc]
+
+    def test_screen_sizes_and_mobile_tools(self):
+        p = self.p
+        for width, height in [(1440, 900), (1024, 720), (770, 590), (390, 844), (320, 640)]:
+            with self.subTest(width=width):
+                p.set_viewport_size({"width": width, "height": height})
+                self.shot(f"workspace-{width}")
+                self.assertLessEqual(p.evaluate("document.documentElement.scrollWidth"), width)
+                for selector in ("#choose", "#lookUp", "#print", "#export", "#inspectJob", "#frontCanvas"):
+                    box = p.locator(selector).bounding_box()
+                    self.assertIsNotNone(box, selector)
+                    self.assertGreaterEqual(box["x"], -1, selector)
+                    self.assertLessEqual(box["x"] + box["width"], width + 1, selector)
+                if width < 766:
+                    p.click("#toolsToggle")
+                    p.click("#editPages")
+                    expect(p.locator("#organizer")).to_be_visible()
+                    p.click("#cancelPages")
+                    p.click("#jumpSection")
+                    expect(p.locator("#jumpSection")).to_have_attribute("aria-label", "מעבר לתצוגה המקדימה")
+                    p.click("#jumpSection")
+                    expect(p.locator("#stage")).to_be_in_viewport()
+                    p.evaluate("window.scrollTo(0,0)")
+
+    def test_offline_controls_and_csp(self):
+        html = HTML.decode().replace("\r\n", "\n")
+        script = html.split("<script>")[1].split("</script>")[0]
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}'", html)
+        p = self.p
+        ids = p.locator("[id]").evaluate_all("els=>els.map(e=>e.id)")
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(p.locator("#mode option").evaluate_all("els=>els.map(e=>e.value)"),
+                         ["single", "regular", "pair", "split", "common", "same", "book", "poster"])
+        for n, panel in enumerate(("fastPane", "layout", "content", "finish", "decor"), 1):
+            p.keyboard.press(f"Alt+{n}")
+            expect(p.locator("#" + panel)).to_be_visible()
+        p.keyboard.press("ArrowRight")
+        expect(p.locator("#finish")).to_be_visible()
+        p.click("#contrast")
+        p.reload()
+        expect(p.locator("#contrast")).to_have_attribute("aria-pressed", "true")
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        p.click("#focus")
+        expect(p.locator("aside")).to_be_hidden()
+        p.keyboard.press("Escape")
+        expect(p.locator("aside")).to_be_visible()
+
+    def test_finder_and_pins(self):
+        p = self.p
+        p.keyboard.press("Control+k")
+        p.fill("#needle", "נייר")
+        p.press("#needle", "ArrowDown")
+        expect(p.locator("#matches .match").nth(1)).to_have_class(re.compile("highlight"))
+        p.press("#needle", "ArrowUp")
+        p.fill("#needle", "רקע כהה")
+        p.click("#matches .setStar")
+        p.press("#needle", "Enter")
+        expect(p.locator("#contrast")).to_have_attribute("aria-pressed", "true")
+        p.reload()
+        expect(p.locator("#pins button")).to_have_count(1)
+        p.click("#pins button")
+        expect(p.locator("#contrast")).to_have_attribute("aria-pressed", "false")
+        p.click("#lookUp")
+        p.fill("#needle", "xyz123")
+        expect(p.locator("#matches .match")).to_have_count(0)
+        p.press("#needle", "Enter")
+        expect(p.locator("#findSettings")).to_be_visible()
+
+    def test_output_range_and_navigation(self):
+        p = self.p
+        self.load()
+        p.select_option("#scope", "some")
+        p.fill("#pick", "9")
+        expect(p.locator("#export")).to_be_disabled()
+        expect(p.locator("#print")).to_be_disabled()
+        p.click("#fixIssue")
+        expect(p.locator("#pick")).to_be_focused()
+        p.fill("#pick", "4,2")
+        expect(p.locator("#excluded")).to_be_visible()
+        expect(p.locator("#rail .omitted")).to_have_count(2)
+        p.press("#scrub", "End")
+        expect(p.locator("#jump")).to_have_value("4")
+        expect(p.locator("#excluded")).to_be_hidden()
+        p.press("#rail .here", "ArrowUp")
+        expect(p.locator("#jump")).to_have_value("3")
+        self.assertEqual(self.export(), [["4"], ["2"]])
+        p.select_option("#scope", "all")
+        p.click("[data-pages=custom]")
+        p.fill("#qrange", "5-9")
+        expect(p.locator("#print")).to_be_disabled()
+        p.click("#fixIssue")
+        expect(p.locator("#range")).to_be_focused()
+        p.fill("#range", "4-2")
+        self.assertEqual(self.export(), [["4"], ["3"], ["2"]])
+
+    def test_duplex_and_different_pdf_sides(self):
+        p = self.p
+        self.load(3)
+        p.click("[data-mode=regular]")
+        p.fill("#qcopies", "3")
+        expect(p.locator("#printVolume")).to_contain_text("6")
+        expect(p.locator("#pdfVolume")).to_contain_text("4")
+        p.click("[data-tab=content]")
+        p.select_option("#side", "front")
+        expect(p.locator("#pdfVolume")).to_contain_text("2")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=side]")).to_be_visible()
+        expect(p.locator("[data-check=blank]")).to_be_visible()
+        self.shot("preflight")
+        p.click("[data-check=blank] button")
+        expect(p.locator("#jump")).to_have_value("2")
+        expect(p.locator("[data-view=back]")).to_have_attribute("aria-pressed", "true")
+        self.assertEqual(self.export(), [["1"], ["3"]])
+        p.select_option("#side", "both")
+        self.assertEqual(self.export(), [["1"], ["2"], ["3"], []])
+        p.select_option("#scope", "one")
+        p.click("#first")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=blank]")).to_have_count(0)
+
+    def test_imposition_and_back_mapping(self):
+        p = self.p
+        self.load()
+        p.click("[data-format=book]")
+        self.assertEqual(self.export(), [["1", "4"], ["3", "2"]])
+        p.select_option("#quickBind", "l")
+        self.assertEqual(self.export(), [["4", "1"], ["2", "3"]])
+        p.click("[data-format=card]")
+        expect(p.locator("#backCanvas canvas")).to_be_visible()
+        self.shot("cards")
+        for mode, expected in (("pair", [["1", "3"], ["4", "2"]]),
+                               ("split", [["1", "2"], ["4", "3"]]),
+                               ("common", [["1", "2", "3"], ["4", "4", "4"]]),
+                               ("same", [["1", "2", "3", "4"], ["2", "1", "4", "3"]])):
+            with self.subTest(mode=mode):
+                p.select_option("#cardMapping", mode)
+                self.assertEqual(self.export(), expected)
+        p.click("[data-format=poster]")
+        expect(p.locator("#total")).to_have_text("16")
+        p.select_option("#scope", "one")
+        self.assertEqual(len(self.export()), 1)
+        p.click("[data-format=doc]")
+        expect(p.locator("#total")).to_have_text("4")
+
+    def test_image_quality_and_cropping(self):
+        p = self.p
+        image = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 120, 60), False)
+        image.clear_with(125)
+        p.set_input_files("#file", {"name": "wide.png", "mimeType": "image/png", "buffer": image.tobytes()})
+        expect(p.locator("#fname")).to_have_text("wide.png")
+        p.select_option("#qscale", "fill")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=image]")).to_contain_text("DPI")
+        expect(p.locator("[data-check=crop]")).to_be_visible()
+        p.click("[data-check=crop] button")
+        p.select_option("#qscale", "fit")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=crop]")).to_have_count(0)
+        p.click("#preDone")
+        p.click("[data-format=poster]")
+        p.click("#inspectJob")
+        expect(p.locator("[data-check=crop]")).to_have_count(0)
+
+    def test_preset_undo_and_organizer(self):
+        p = self.p
+        self.load()
+        p.click("[data-mode=regular]")
+        p.click("#settingsBack")
+        expect(p.locator("#total")).to_have_text("4")
+        p.click("#settingsNext")
+        expect(p.locator("#total")).to_have_text("2")
+        p.click("#storePreset")
+        p.fill("#profileName", "דו צדדי לבדיקה")
+        p.click("#storeOK")
+        p.click("#reset")
+        p.click("#profiles")
+        p.fill("#search", "דו צדדי לבדיקה")
+        p.click("#builtins button")
+        p.click("#applyProfile")
+        expect(p.locator("#total")).to_have_text("2")
+        p.click("#undoSet")
+        p.click("#editPages")
+        p.click("#pageTiles [data-n='1']")
+        p.click("#duplicate")
+        p.click("#undoPages")
+        p.click("#moveUp")
+        p.click("#applyPages")
+        self.assertEqual(self.export(), [["2"], ["1"], ["3"], ["4"]])
+
+    def test_print_trial_copies_and_real_file(self):
+        p = self.p
+        p.goto((ROOT / "studio/Cards-Duplex-A4.html").as_uri())
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        self.load(2)
+        p.evaluate("""() => {
+            window.printed = [];
+            window.print = () => printed.push(Array.from(document.querySelectorAll('#printArea img'),
+                img => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0))
+        }""")
+        p.select_option("#qdpi", "150")
+        p.fill("#qcopies", "2")
+        p.click("#trial")
+        p.wait_for_function("printed.length===1", timeout=30000)
+        p.keyboard.press("Control+p")
+        p.wait_for_function("printed.length===2", timeout=30000)
+        self.assertEqual(p.evaluate("printed"), [[True], [True] * 4])
+        p.emulate_media(media="print")
+        expect(p.locator("#app")).to_be_hidden()
+        expect(p.locator("#printArea img")).to_have_count(4)
 
 
 if __name__ == "__main__":
-    with sync_playwright() as api:
-        browser = api.chromium.launch(executable_path=os.getenv("CHROMIUM"))
-        try:
-            run(browser)
-        finally:
-            browser.close()
+    unittest.main(verbosity=2)
