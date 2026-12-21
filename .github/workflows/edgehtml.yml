@@ -54,7 +54,7 @@ jobs:
         with:
           name: offline-candidate
           path: studio
-      - name: Compile and exercise the built-in legacy HTML engine
+      - name: Compile the Windows test host
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -69,26 +69,43 @@ jobs:
           $rt=[Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime').Location
           Write-Host $vs $meta $rt
           $refs=@("mscorlib","System","System.Core","System.Drawing","System.Windows.Forms","Facades\System.Runtime","Facades\System.Runtime.InteropServices.WindowsRuntime","Facades\System.ObjectModel","Facades\netstandard") | ForEach-Object { "/r:$net\$_.dll" }
-          @'
-          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-            <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
-              <application>
-                <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
-                <maxversiontested Id="10.0.19041.0"/>
-              </application>
-            </compatibility>
-          </assembly>
-          '@ | Set-Content -Encoding ASCII host.manifest
-          & $vs /win32manifest:host.manifest /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
+          & $vs /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
           if ($LASTEXITCODE) { throw 'C# test build failed' }
-          $pass=$false
-          foreach ($mode in 'xaml','process'){
-            Write-Host "Testing EdgeHTML with $mode"
-            $p=Start-Process -FilePath .\LegacyEdge.exe -ArgumentList $mode,'studio\Cards-Duplex-A4.html' -NoNewWindow -PassThru
-            if (!$p.WaitForExit(105000)){ $p.Kill(); Write-Warning "Timeout"; continue }
-            Write-Host "Exit" $p.ExitCode
-            if ($p.ExitCode -eq 0){$pass=$true;break}
-            if ($p.ExitCode -eq 2){break}
+      - name: Parse the actual offline scripts in Windows Chakra
+        shell: powershell
+        run: |
+          @'
+          const fs=require('fs'),z=require('zlib');
+          const html=fs.readFileSync('studio/Cards-Duplex-A4.html','utf8');
+          const js=html.split('<script>')[1].split('</script>')[0];
+          fs.writeFileSync('editor.js',js);
+          const pair=JSON.parse(js.match(/compatiblePair\s*=\s*(\["H4sI[^\]]+\])/)[1]);
+          pair.forEach((encoded,i)=>fs.writeFileSync('classic'+i+'.js',z.gunzipSync(Buffer.from(encoded,'base64'))));
+          '@ | node
+          if ($LASTEXITCODE){throw 'Could not extract local scripts'}
+          .\LegacyEdge.exe syntax editor.js classic0.js classic1.js
+          if ($LASTEXITCODE){throw 'Chakra rejected an offline script'}
+      - name: Try a standard-user desktop EdgeHTML WebView
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if (!(Test-Path .\LegacyEdge.exe)) {throw 'Missing WebView test binary'}
+          Write-Host 'Testing WebView without administrator permissions'
+          $dir=$PWD.Path
+          & runas.exe /trustlevel:0x20000 "$dir\LegacyEdge.exe view $dir\studio\Cards-Duplex-A4.html $dir\view.log"
+          $started=Get-Date
+          while (((Get-Date)-$started).TotalSeconds -lt 110) {
+            Start-Sleep -Seconds 1
+            if (!(Test-Path view.log)) {
+              if (((Get-Date)-$started).TotalSeconds -gt 10) {break}
+              continue
+            }
+            $out=Get-Content view.log -Raw
+            if ($out -match 'External requests attempted |FAIL |Exception|Timed out') {break}
+            if ($out -notmatch 'Browser ' -and ((Get-Date)-$started).TotalSeconds -gt 35) {break}
           }
-          if (!$pass) { throw 'No passing EdgeHTML session' }
-          exit 0
+          Write-Host $out
+          if ($out -match 'PASS preview' -and $out -match 'External requests attempted 0'){exit 0}
+          if ($out -match 'Browser .*Edge/'){throw 'EdgeHTML rendering test failed'}
+          throw 'Desktop EdgeHTML unavailable on this host'
