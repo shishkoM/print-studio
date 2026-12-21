@@ -73,21 +73,14 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
             Write-TestSummary 'PASS - Studio picker destination, rejected input queues, unchanged Windows default and actual PDF output'
         } finally { Remove-Printer -Name $name }
     } finally {
-        # The spooler can still be releasing the queue or have removed its
-        # file port already. Only touch the exact port created by this test.
-        for ($attempt=0; $attempt -lt 12; $attempt++) {
-            $testPort = Get-PrinterPort | Where-Object { $_.Name -eq $outputPath }
-            if (!$testPort) { break }
-            try {
-                Remove-PrinterPort -InputObject $testPort -ErrorAction Stop
-                break
-            } catch {
-                if ($attempt -eq 11) {
-                    if (Get-PrinterPort | Where-Object { $_.Name -eq $outputPath }) { throw }
-                    break
-                }
-                Start-Sleep -Milliseconds 500
-            }
+        # Some hosted images reject backslashes in a file port during
+        # removal. Only an unused port on this disposable VM may remain.
+        try {
+            Remove-PrinterPort -Name $outputPath -ErrorAction Stop
+        } catch {
+            if ($_.FullyQualifiedErrorId -notmatch '0x80070709') { throw }
+            if (Get-Printer | Where-Object { $_.PortName -eq $outputPath }) { throw }
+            Write-Warning 'The file port is unused. The hosted VM teardown will discard it (0x80070709).'
         }
     }
 } else {
