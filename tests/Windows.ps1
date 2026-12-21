@@ -75,3 +75,6 @@ try {
     Write-Warning 'Server is not Windows 11. Do not count this as a successful desktop registration.'
     exit 0
 }
+
+& (Join-Path $PSScriptRoot 'VirtualJobs.ps1')
+Write-TestSummary 'PASS - two separate complete PDFs received through the automatic queue'
