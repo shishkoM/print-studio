@@ -4,6 +4,7 @@ on:
     branches: [edge-offline]
     paths:
       - '.github/workflows/edgehtml.yml'
+      - 'studio/build-edge.cjs'
       - 'tests/LegacyEdge.cs'
       - 'tests/legacy-edge.js'
       - 'studio/Cards-Duplex-A4.html'
@@ -11,7 +12,33 @@ on:
 permissions:
   contents: read
 jobs:
+  candidate:
+    if: github.ref == 'refs/heads/edge-offline'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Generate a standalone candidate from the original editor
+        run: |
+          git show 54b52dac85cabd98a60471f54110041f924fe162:studio/Cards-Duplex-A4.html > base.html
+          deps=$(sed -n 's/^npm install --no-save --ignore-scripts //p' studio/build-edge.cjs)
+          npm install --ignore-scripts --no-save --no-audit --no-fund $deps
+          cp studio/build-edge.cjs .
+          node build-edge.cjs
+          sha256sum Cards-Duplex-A4.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-candidate
+          path: Cards-Duplex-A4.html
+          retention-days: 2
   webview:
+    needs: candidate
     if: github.ref == 'refs/heads/edge-offline'
     strategy:
       fail-fast: false
@@ -20,9 +47,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-candidate
+          path: studio
       - name: Compile and exercise the built-in legacy HTML engine
         shell: powershell
         run: |
@@ -38,15 +69,26 @@ jobs:
           $rt=[Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime').Location
           Write-Host $vs $meta $rt
           $refs=@("mscorlib","System","System.Core","System.Drawing","System.Windows.Forms","Facades\System.Runtime","Facades\System.Runtime.InteropServices.WindowsRuntime","Facades\System.ObjectModel","Facades\netstandard") | ForEach-Object { "/r:$net\$_.dll" }
-          & $vs /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
+          @'
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+              <application>
+                <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+                <maxversiontested Id="10.0.19041.0"/>
+              </application>
+            </compatibility>
+          </assembly>
+          '@ | Set-Content -Encoding ASCII host.manifest
+          & $vs /win32manifest:host.manifest /nologo /nostdlib+ /platform:x64 /target:exe /out:LegacyEdge.exe @refs "/r:$meta" "/r:$rt" tests\LegacyEdge.cs
           if ($LASTEXITCODE) { throw 'C# test build failed' }
           $pass=$false
-          foreach ($mode in 'process','xaml'){
+          foreach ($mode in 'xaml','process'){
             Write-Host "Testing EdgeHTML with $mode"
             $p=Start-Process -FilePath .\LegacyEdge.exe -ArgumentList $mode,'studio\Cards-Duplex-A4.html' -NoNewWindow -PassThru
             if (!$p.WaitForExit(105000)){ $p.Kill(); Write-Warning "Timeout"; continue }
             Write-Host "Exit" $p.ExitCode
             if ($p.ExitCode -eq 0){$pass=$true;break}
+            if ($p.ExitCode -eq 2){break}
           }
           if (!$pass) { throw 'No passing EdgeHTML session' }
           exit 0
