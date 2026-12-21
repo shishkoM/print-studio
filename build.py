@@ -36,14 +36,14 @@ csc=P(sdk.split('[',1)[1].rstrip(']'))/sdk.split()[0]/'Roslyn/bincore/csc.dll'
 def compile_cs(dest,items,extra=(),options=(),gui=True):
     refs=[r/(s+'.dll') for s in ['mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xml','System.Runtime.Serialization','System.Web.Extensions','System.IO.Compression','Microsoft.CSharp','Facades/System.Runtime','Facades/System.Runtime.InteropServices.WindowsRuntime']]
     run('dotnet',csc,'-nologo','-target:'+('winexe' if gui else 'exe'),'-platform:x64','-nostdlib+','-optimize+','-codepage:65001','-deterministic','-out:'+str(dest),'-win32manifest:desktop/app.manifest','-win32icon:desktop/studio.ico',*['-r:'+str(p) for p in refs+list(extra)],*options,*items)
-html=P('studio/Cards-Duplex-A4.html').read_text(encoding='utf-8')
+html=P('studio/PrintStudio.html').read_text(encoding='utf-8')
 script=html.split('<script>')[1].split('</script>')[0]
 expected=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
 if "script-src 'sha256-"+expected+"'" not in html:
     raise ValueError("HTML script changed. Update the inline CSP digest after review.")
 editor=out/'PrintStudio.exe'
 dlls=[wv/'lib/net462'/('Microsoft.Web.WebView2.'+s+'.dll') for s in ('Core','WinForms')]
-compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/Cards-Duplex-A4.html,studio.html'])
+compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/PrintStudio.html,studio.html'])
 if P('tests/Output.cs').is_file():
     compile_cs(out/'TestOutput.exe',sorted(P('desktop').glob('*.cs'))+[P('tests/Output.cs')],dlls,['-main:PrintStudio.OutputTest'],False)
 # Always build both WinRT tasks from this checkout. The previous prebuilt
@@ -62,7 +62,7 @@ for name in ('PrintStudio.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core
              'Microsoft.Web.WebView2.WinForms.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'):
     (portable/name).write_bytes(files[name])
     portable_files.append(portable/name)
-shutil.copyfile('studio/Cards-Duplex-A4.html',out/'Cards-Duplex-A4.html')
+shutil.copyfile('studio/PrintStudio.html',out/'PrintStudio.html')
 files['AppxManifest.xml']=P('psa/AppxManifest.xml').read_bytes()
 mf=ET.fromstring(files['AppxManifest.xml'])
 ns={'m':'http://schemas.microsoft.com/appx/manifest/foundation/windows10','p':'http://schemas.microsoft.com/appx/manifest/printsupport/windows10/2'}
@@ -158,5 +158,5 @@ for exe in [editor,setup]:
         assert forbid.encode('utf-16le') not in b.lower()
     print('Windows GUI',exe,sha(b))
 assert data in setup.read_bytes()
-assert P('studio/Cards-Duplex-A4.html').read_bytes() in editor.read_bytes()
-(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,out/'Cards-Duplex-A4.html',*portable_files)))
+assert P('studio/PrintStudio.html').read_bytes() in editor.read_bytes()
+(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,out/'PrintStudio.html',*portable_files)))
