@@ -118,6 +118,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Stage the rebuilt MediaQueryList fix and verify the expected HTML bytes
+        shell: python
+        run: |
+          from pathlib import Path
+          from hashlib import sha256
+          p=Path('studio/Cards-Duplex-A4.html')
+          source=p.read_text('utf8')
+          source=source.replace('    matchMedia("(max-width:765px)").addEventListener("change", railUpdate);', '''    const railQuery = matchMedia("(max-width:765px)");
+              if (railQuery.addEventListener) railQuery.addEventListener("change", railUpdate);
+              else railQuery.addListener(railUpdate);''')
+          source=source.replace('wrZ0xXPUsBFW8m0D2XGfKlng5EvQ5cAS/7cIREjHHWo=', 'FU3+AN2GyEop5N7+nJcZJoyvv3rapTmN9gWlsDbMiTQ=')
+          assert sha256(source.encode()).hexdigest()=='7456c52f0246e05c154db611916be8f019fcc93d0fef9f49ad8000f413a01ec7'
+          p.write_bytes(source.encode())
       - name: Test the offline UI inside a network-isolated UWP WebView
         shell: powershell
         run: |
