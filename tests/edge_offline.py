@@ -10,7 +10,7 @@ import fitz
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE = ROOT / "studio" / "Cards-Duplex-A4.html"
+PAGE = ROOT / "studio" / "PrintStudio.html"
 PDF = ROOT / "tests" / "sample.pdf"
 # Force the local fallback on a current browser. This does not emulate a specific version.
 CLASSIC = """
