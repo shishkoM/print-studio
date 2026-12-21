@@ -243,6 +243,11 @@ class Workspace(unittest.TestCase):
         expect(p.locator(".mapCell")).to_have_count(4)
         expect(p.locator(".overlapBand")).to_have_count(2)
         expect(p.locator("#sheets")).to_be_hidden()
+        halves = p.locator("#lensBoard > canvas").evaluate("""c=>{
+            const ctx = c.getContext('2d');
+            return [[.17,.17],[.67,.17],[.17,.67],[.67,.67]].map(
+              ([x,y])=>Array.from(ctx.getImageData(c.width*x,c.height*y,1,1).data).slice(0,3))
+        }""")
         self.shot("poster-map")
         p.click("#showLayout")
         expect(p.locator(".tilePiece canvas")).to_have_count(4)
@@ -253,6 +258,7 @@ class Workspace(unittest.TestCase):
         self.assertLess(boxes[0]["y"], boxes[2]["y"])
         colors = p.locator(".tilePiece canvas").evaluate_all("""els=>els.map(c=>Array.from(
             c.getContext('2d').getImageData(c.width/3,c.height/3,1,1).data).slice(0,3))""")
+        self.assertEqual(halves, colors)
         for actual, expected in zip(colors, [(230, 51, 51), (26, 179, 77), (26, 77, 204), (255, 179, 0)]):
             self.assertLess(max(abs(a-b) for a, b in zip(actual, expected)), 6)
         p.click(".tilePiece[data-sheet='2']")
@@ -298,6 +304,51 @@ class Workspace(unittest.TestCase):
         p.click("#showSheet")
         expect(p.locator("#frontCanvas canvas")).to_be_visible()
         expect(p.locator("#jump")).to_have_value("7")
+
+    def test_large_poster_and_interrupted_edits(self):
+        p = self.p
+        self.poster_fixture()
+        p.click("#showSource")
+        p.press("#showSource", "ArrowLeft")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 2")
+        p.fill("#fastTx", "")
+        expect(p.locator("#print")).to_be_disabled()
+        p.fill("#fastTx", "15")
+        p.fill("#fastTy", "15")
+        expect(p.locator("#itemLabel")).to_have_text("עמוד מקור 2")
+        expect(p.locator("#jump")).to_have_value("226")
+        expect(p.locator(".mapCell")).to_have_count(225)
+        expect(p.locator(".overlapBand")).to_have_count(28)
+        p.click("#itemPrev")
+        p.click("#showLayout")
+        expect(p.locator(".tilePiece canvas")).to_have_count(225, timeout=60000)
+        p.click(".tilePiece[data-sheet='224']")
+        expect(p.locator("#jump")).to_have_value("225")
+        p.click("#showSource")
+        expect(p.locator(".mapCell[data-active]")).to_have_attribute("data-sheet", "224")
+        p.click("#showLayout")
+        p.click("#showSource")
+        p.click("#showSheet")
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        expect(p.locator("#lensBoard canvas")).to_have_count(0)
+
+    def test_source_multiple_slots_and_reverse_order(self):
+        p = self.p
+        self.load()
+        p.click("[data-pages=custom]")
+        p.fill("#qrange", "4,3,1,2")
+        p.click("#nupBtns [data-arr='2x2']")
+        expect(p.locator("#total")).to_have_text("1")
+        p.click("#showSource")
+        for i, num in enumerate([4, 3, 1, 2]):
+            if i:
+                p.click("#itemNext")
+            expect(p.locator("#itemLabel")).to_have_text(f"עמוד מקור {num}")
+            expect(p.locator("#itemDetail")).to_contain_text("טור")
+            expect(p.locator("#jump")).to_have_value("1")
+        p.click("#showSheet")
+        expect(p.locator("#frontCanvas canvas")).to_be_visible()
+        self.assertEqual(sorted(self.export()[0]), ["1", "2", "3", "4"])
 
     def test_source_navigation_and_sheet_link(self):
         p = self.p
@@ -357,10 +408,12 @@ class Workspace(unittest.TestCase):
                 p.select_option("#cardMapping", mode)
                 p.click("#showLayout")
                 expect(p.locator(".cellProof canvas")).to_have_count(2)
+                if mode == "pair":
+                    self.shot("matching-card")
                 expect(p.locator(".cellProof[data-side=front]")).to_have_attribute("data-page", "1")
                 expect(p.locator(".cellProof[data-side=back]")).to_have_attribute("data-page", back)
                 p.click("#itemNext")
-                expect(p.locator(".cellProof[data-side=front]")).to_have_attribute("data-page", "3" if mode=="pair" else "2")
+                expect(p.locator(".cellProof[data-side=front]")).to_have_attribute("data-page", "3" if mode == "pair" else "2")
                 p.click("#showSheet")
         p.click("#showLayout")
         p.click("[data-tab=layout]")
