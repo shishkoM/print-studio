@@ -1,0 +1,17 @@
+[package]
+name="printstudio_workflow"
+version="5.0.0"
+edition="2021"
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+windows-core="0.62.2"
+windows = { version = "=0.62.2", features = [
+"ApplicationModel_Background","Foundation","Graphics_Printing_Workflow","Graphics_Printing_PrintTicket","Storage_Search","Storage_FileProperties","Storage_Streams","Storage","Win32_System_WinRT","Win32_Foundation"
+]}
+[profile.release]
+lto=true
+strip=true
+codegen-units=1
+opt-level="s"
+panic="abort"
