@@ -23,9 +23,9 @@ namespace PrintStudio {
         var file=files!=null&&files.Count==1?files[0] as CoreWebView2File:null;
         if(file!=null)path=file.Path;
      }catch{}
-     BeginInvoke(new Action(()=>NativeConvert(id,path,mode)));
+     BeginInvoke(new Action(async ()=>await NativeConvert(id,path,mode)));
    }
-   async void NativeConvert(string id,string path,string mode){
+   async Task NativeConvert(string id,string path,string mode){
      if(IsDisposed)return;
      string prefix="convert|"+id+"|";
      if(String.IsNullOrWhiteSpace(path)){Send(prefix+"error|לא התקבל קובץ מקומי. שמרו אותו במחשב ובחרו אותו מתוך ״פתיחת מסמך״.");return;}

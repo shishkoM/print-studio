@@ -13,7 +13,7 @@ using System.Xml;
 
 namespace PrintStudio
 {
-    // Only a native WebView2 File selected or dropped by the user can start a conversion.
+    // Sources are a WebView2 File or a private temporary copy of selected browser bytes.
     internal static class OfficeConvert
     {
         internal sealed class Problem : Exception { internal Problem(string reason) : base(reason) { } }

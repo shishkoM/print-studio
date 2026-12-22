@@ -69,12 +69,12 @@ namespace PrintStudio {
       try{
         var h=ps.GetHdevmode();
         try{
-          int size=PropertiesDialog(Handle,hp,name,IntPtr.Zero,IntPtr.Zero,0);
+          int size=PropertiesDialog(ParentWindow.Handle,hp,name,IntPtr.Zero,IntPtr.Zero,0);
           if(size<1||GlobalSize(h).ToUInt64()<(ulong)size)throw new Exception("מנהל ההתקן לא סיפק נתוני מדפסת תקינים. בדקו את הגדרות ההתקן.");
           var ptr=GlobalLock(h);
           if(ptr==IntPtr.Zero)throw new Exception("אין גישה להגדרות.");
           int result;
-          try{result=PropertiesDialog(Handle,hp,name,ptr,ptr,14);}
+          try{result=PropertiesDialog(ParentWindow.Handle,hp,name,ptr,ptr,14);}
           finally{GlobalUnlock(h);}
           if(result<0)throw new Exception("ההתקן לא החזיר הגדרות.");
           if(result==1){
