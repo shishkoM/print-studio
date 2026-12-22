@@ -75,7 +75,12 @@ def run(pw, name, exe):
         assert job.read_bytes()==Path("tests/sample.pdf").read_bytes()
         job.unlink()  # Only the known synthetic input on the hosted runner.
         page.goto("about:blank",wait_until="commit")
-        assert host.wait(timeout=12)==0
+        # Playwright must continue pumping intercepted keepalive requests across pagehide.
+        for _ in range(100):
+            if host.poll() is not None:
+                break
+            page.wait_for_timeout(150)
+        assert host.poll()==0, "Print host did not exit when the application window closed"
         browser.close()
         output.unlink()
         print("PASS",name,"queue import, one-time URL, access checks, 8 page export, Ctrl+P, direct PDF print, zero external requests")

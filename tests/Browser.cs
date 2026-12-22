@@ -23,6 +23,14 @@ namespace PrintStudio {
         string missing=Path.GetFullPath("out/NoWebViewRuntime");
         Directory.CreateDirectory(missing);
         Environment.SetEnvironmentVariable("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",missing);
+        var watchdog=new System.Windows.Forms.Timer {Interval=3000};
+        watchdog.Tick+=(o,e)=>{
+            if(File.Exists(job))return;
+            foreach(System.Windows.Forms.Form form in Application.OpenForms)
+                Console.Error.WriteLine("Waiting for host teardown: "+form.GetType().Name+" visible="+form.Visible);
+        };
+        watchdog.Start();
+        Application.ApplicationExit+=(o,e)=>Console.Error.WriteLine("Windows host exit");
         Window.LaunchBrowser=(file,url)=>{
             if(!File.Exists(file))throw new Exception("No installed browser");
             Console.WriteLine(url);Console.Out.Flush();return true;
