@@ -61,9 +61,38 @@
                         wait("poster tiles",function(){return count(".tilePiece canvas")===4},function(){
                             var x=document.querySelectorAll(".tilePiece");
                             if(x[0].getBoundingClientRect().left>=x[1].getBoundingClientRect().left||x[0].getBoundingClientRect().top>=x[2].getBoundingClientRect().top)throw Error("incorrect poster geometry");
-                            note("PASS preview, import, duplex, 4-page PDF, editor, print raster "+prints[0]+", booklet, card, poster map and tiles");done=true;
+                            note("PASS preview, import, duplex, 4-page PDF, editor, print raster "+prints[0]+", booklet, card, poster map and tiles, multi-file reorder and 8-page export");done=true;
                         })
                     })
+                })
+            })
+        })
+    }
+    function checkFiles(bytes,next){
+        // Simulate the file picker only. Use the application's real import,
+        // order controls, PDF export, and removal inside the offline WebView.
+        var picker=id("file"),original=picker.click;
+        var extra=new Blob([bytes],{type:"application/pdf"});
+        Object.defineProperty(extra,"name",{value:"second.pdf"});
+        picker.click=function(){};
+        try{id("append").click()}finally{picker.click=original}
+        picker.onchange({target:{files:[extra]}});
+        wait("two PDFs",function(){return id("total").textContent.trim()==="8"&&front()},function(){
+            id("stackToggle").click();
+            click("#filelist .fileRow:last-child button:first-of-type");
+            if(document.querySelector("#filelist bdi").textContent!=="second.pdf")throw Error("move failed");
+            id("orderApply").click();
+            wait("ordered preview",front,function(){
+                pdf=null;id("export").click();
+                wait("combined export",function(){return pdf&&pdf.size>1000&&!id("wait").open},function(){
+                    pdf.arrayBuffer().then(function(buf){return PDFLib.PDFDocument.load(buf)}).then(function(doc){
+                        if(doc.getPageCount()!==8)throw Error("bad combined PDF");
+                        pdf=null;id("stackToggle").click();
+                        if(document.querySelector("#filelist bdi").textContent!=="second.pdf")throw Error("order lost");
+                        click("#filelist .fileRow:first-child button:last-child");
+                        id("orderApply").click();
+                        wait("remove PDF",function(){return id("fname").textContent==="sample.pdf"&&front()},next)
+                    }).catch(function(e){fail(e.message)})
                 })
             })
         })
@@ -90,24 +119,26 @@
             Object.defineProperty(file,"name",{value:"sample.pdf"});
             id("file").onchange({target:{files:[file]}});
             wait("local PDF",function(){return id("fname").textContent==="sample.pdf"&&id("total").textContent.trim()==="4"&&front()},function(){
-                document.querySelector("[data-mode=regular]").click();
-                wait("duplex",function(){return id("total").textContent.trim()==="2"&&front()&&ink(document.querySelector("#backCanvas canvas"))>50},function(){
-                    id("export").click();
-                    wait("export",function(){return pdf&&pdf.size>1000&&!id("wait").open},function(){
-                        pdf.arrayBuffer().then(function(buf){return PDFLib.PDFDocument.load(buf)}).then(function(doc){
-                            if(doc.getPageCount()!==4)throw Error("bad page count");
-                            id("editPages").click();
-                            wait("editor",function(){return id("organizer").open&&document.querySelectorAll("#pageTiles button").length>=4},function(){
-                                id("cancelPages").click();
-                                document.querySelector("[data-mode=single]").click();
-                                id("dpi").value="150";
-                                id("trial").click();
-                                wait("print",function(){return prints.length>0},function(){
-                                    if(prints[0]<5)throw Error("blank print");
-                                    setTimeout(checkLayouts,500);
+                checkFiles(bytes,function(){
+                    document.querySelector("[data-mode=regular]").click();
+                    wait("duplex",function(){return id("total").textContent.trim()==="2"&&front()&&ink(document.querySelector("#backCanvas canvas"))>50},function(){
+                        id("export").click();
+                        wait("export",function(){return pdf&&pdf.size>1000&&!id("wait").open},function(){
+                            pdf.arrayBuffer().then(function(buf){return PDFLib.PDFDocument.load(buf)}).then(function(doc){
+                                if(doc.getPageCount()!==4)throw Error("bad page count");
+                                id("editPages").click();
+                                wait("editor",function(){return id("organizer").open&&document.querySelectorAll("#pageTiles button").length>=4},function(){
+                                    id("cancelPages").click();
+                                    document.querySelector("[data-mode=single]").click();
+                                    id("dpi").value="150";
+                                    id("trial").click();
+                                    wait("print",function(){return prints.length>0},function(){
+                                        if(prints[0]<5)throw Error("blank print");
+                                        setTimeout(checkLayouts,500);
+                                    })
                                 })
-                            })
-                        }).catch(function(e){fail(e.message)})
+                            }).catch(function(e){fail(e.message)})
+                        })
                     })
                 })
             })
