@@ -1,7 +1,7 @@
 """Build the desktop app, optional print workflow and single-file GUI installer."""
 from pathlib import Path as P
 import sys, os, subprocess, hashlib, shutil, xml.etree.ElementTree as ET
-import base64, zipfile, io, urllib.request, struct
+import gzip, base64, zipfile, io, urllib.request, struct
 from desktop.make_icon import icon
 root=P(__file__).resolve().parent
 os.chdir(root)
@@ -52,9 +52,14 @@ else:
     run('node','studio/build-edge.cjs')
 editor=out/'PrintStudio.exe'
 dlls=[wv/'lib/net462'/('Microsoft.Web.WebView2.'+s+'.dll') for s in ('Core','WinForms')]
-compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/Cards-Duplex-A4.html,studio.html'])
+packed=gzip.compress(html.encode('utf-8'),compresslevel=9,mtime=0)
+assert gzip.decompress(packed)==P('studio/Cards-Duplex-A4.html').read_bytes()
+(out/'studio.html.gz').write_bytes(packed)
+resources=['-resource:out/studio.html.gz,studio.html.gz','-resource:desktop/Browser.js,browser.js']
+compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,resources)
 if P('tests/Output.cs').is_file():
-    compile_cs(out/'TestOutput.exe',sorted(P('desktop').glob('*.cs'))+[P('tests/Output.cs')],dlls,['-main:PrintStudio.OutputTest'],False)
+    compile_cs(out/'TestOutput.exe',sorted(P('desktop').glob('*.cs'))+[P('tests/Output.cs')],dlls,resources+['-main:PrintStudio.OutputTest'],False)
+compile_cs(out/'TestBrowser.exe',sorted(P('desktop').glob('*.cs'))+[P('tests/Browser.cs')],dlls,resources+['-main:PrintStudio.BrowserTest'],False)
 # Always build both WinRT tasks from this checkout. The previous prebuilt
 # workflow only implemented the print job task.
 run('cargo','build','--manifest-path','psa/Cargo.toml','--locked','--release','--target','x86_64-pc-windows-msvc')
@@ -166,5 +171,7 @@ for exe in [editor,setup]:
         assert forbid.encode('utf-16le') not in b.lower()
     print('Windows GUI',exe,sha(b))
 assert data in setup.read_bytes()
-assert P('studio/Cards-Duplex-A4.html').read_bytes() in editor.read_bytes()
+assert packed in editor.read_bytes()
+print('Setup bytes',setup.stat().st_size,'Editor gzip bytes',len(packed))
+if setup.stat().st_size>5464064: raise ValueError('Installer grew beyond the original 5.7.0 build')
 (out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,browser,*portable_files)))
