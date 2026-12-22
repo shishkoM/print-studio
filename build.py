@@ -41,6 +41,15 @@ script=html.split('<script>')[1].split('</script>')[0]
 expected=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
 if "script-src 'sha256-"+expected+"'" not in html:
     raise ValueError("HTML script changed. Update the inline CSP digest after review.")
+browser=out/'PrintStudio.html'
+# CI supplies the exact file checked by the browser jobs. Local builds always
+# regenerate it from this checkout, even when out/ contains an older copy.
+expected_browser=os.environ.get('PRINTSTUDIO_BROWSER_SHA256')
+if expected_browser:
+    if sha(browser.read_bytes())!=expected_browser:
+        raise ValueError('Standalone HTML does not match the browser build')
+else:
+    run('node','studio/build-edge.cjs')
 editor=out/'PrintStudio.exe'
 dlls=[wv/'lib/net462'/('Microsoft.Web.WebView2.'+s+'.dll') for s in ('Core','WinForms')]
 compile_cs(editor,sorted(P('desktop').glob('*.cs')),dlls,['-resource:studio/Cards-Duplex-A4.html,studio.html'])
@@ -62,7 +71,6 @@ for name in ('PrintStudio.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core
              'Microsoft.Web.WebView2.WinForms.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'):
     (portable/name).write_bytes(files[name])
     portable_files.append(portable/name)
-shutil.copyfile('studio/Cards-Duplex-A4.html',out/'Cards-Duplex-A4.html')
 files['AppxManifest.xml']=P('psa/AppxManifest.xml').read_bytes()
 mf=ET.fromstring(files['AppxManifest.xml'])
 ns={'m':'http://schemas.microsoft.com/appx/manifest/foundation/windows10','p':'http://schemas.microsoft.com/appx/manifest/printsupport/windows10/2'}
@@ -159,4 +167,4 @@ for exe in [editor,setup]:
     print('Windows GUI',exe,sha(b))
 assert data in setup.read_bytes()
 assert P('studio/Cards-Duplex-A4.html').read_bytes() in editor.read_bytes()
-(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,out/'Cards-Duplex-A4.html',*portable_files)))
+(out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,browser,*portable_files)))
