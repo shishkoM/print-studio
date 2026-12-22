@@ -61,6 +61,11 @@ if ($driver -and (Get-PrinterPort -Name 'PORTPROMPT:' -ErrorAction SilentlyConti
         Add-Printer -Name $name -DriverName $driver.Name -PortName $outputPath
         try {
             Copy-Item .\out\Portable\*.dll .\out\
+            python -m pip install --quiet playwright==1.56.0 pymupdf==1.26.6
+            if ($LASTEXITCODE -ne 0) { throw 'Browser test tools missing.' }
+            python tests/browser.py
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop browser fallback failed.' }
+            Write-TestSummary 'PASS - desktop without WebView2, offline Edge and Chrome, queue, PDF output and preferences'
             & .\out\TestOutput.exe
             if ($LASTEXITCODE -ne 0) { throw 'Application output test failed.' }
             for ($i=0; $i -lt 50; $i++) {
