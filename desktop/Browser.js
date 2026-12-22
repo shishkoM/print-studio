@@ -1,11 +1,11 @@
 // Injected only into the one-use, loopback desktop page. No listener in the standalone HTML.
 (() => {
   'use strict';
-  const {token, tag, prefs} = JSON.parse(new TextDecoder().decode(
+  const {token, tag, prefs, version} = JSON.parse(new TextDecoder().decode(
     Uint8Array.from(atob(document.currentScript.dataset.config), c => c.charCodeAt(0))));
   document.currentScript.removeAttribute('data-config');
   history.replaceState(null, '', '/');
-  document.title += ' · ' + tag;
+  document.title = document.title.replace(/\d+\.\d+\.\d+/,version) + ' · ' + tag;
   const values = new Map(Object.entries(prefs));
   let closed=false, receive, pending=Promise.resolve(), documentOpen=false;
   function stop() {
@@ -63,7 +63,10 @@
     }
   });
   Object.defineProperty(window,'studioBridge',{value:bridge});
-  window.addEventListener('pagehide',()=>{if(!closed)post('end').catch(()=>{});closed=true});
+  window.addEventListener('pagehide',()=>{
+    if(!navigator.sendBeacon('/end',token))post('end',token).catch(()=>{});
+    closed=true;
+  });
   for(const name of ['change','drop'])window.addEventListener(name,e=>{
     if(e.dataTransfer?.files?.length||e.target?.files?.length)documentOpen=true;
   },true);

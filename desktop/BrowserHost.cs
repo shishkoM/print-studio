@@ -92,7 +92,7 @@ namespace PrintStudio {
         if(!original.Contains(guard)||!html.Contains("connect-src 'none'"))throw new InvalidDataException();
         string code=bridge+"\n"+original.Replace(guard,"const windowsHost=true;")
             .Replace("window.chrome.webview","window.studioBridge").Replace("localStorage.","window.studioPreferences.");
-        var config=Convert.ToBase64String(Encoding.UTF8.GetBytes(Json().Serialize(new{token=key,tag=Tag,prefs=Load()})));
+        var config=Convert.ToBase64String(Encoding.UTF8.GetBytes(Json().Serialize(new{token=key,tag=Tag,prefs=Load(),version=Assembly.GetExecutingAssembly().GetName().Version.ToString()})));
         string head=html.Substring(0,i-8).Replace(Digest(original),Digest(code)).Replace("connect-src 'none'","connect-src 'self'");
         return Encoding.UTF8.GetBytes(head+"<script data-config=\""+config+"\">"+code+html.Substring(j));
     }
@@ -141,10 +141,8 @@ namespace PrintStudio {
             using(var input=new BufferedStream(stream,65536)){
                 var buf=new byte[16384];int n=0;
                 do{
-                    if(n==0){if(await input.ReadAsync(buf,0,1)==0)return;n++;continue;}
-                    int b=input.ReadByte();
-                    if(b<0||n==buf.Length)return;
-                    buf[n++]=(byte)b;
+                    if(n==buf.Length||await input.ReadAsync(buf,n,1)==0)return;
+                    n++;
                 }while(n<4||buf[n-1]!=10||buf[n-2]!=13||buf[n-3]!=10||buf[n-4]!=13);
                 var lines=Encoding.ASCII.GetString(buf,0,n-4).Split(new[]{"\r\n"},StringSplitOptions.None);
                 var h=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -159,7 +157,8 @@ namespace PrintStudio {
                     await Respond(stream,Page(),"200 OK","text/html");return;
                 }
                 int len;
-                if(Volatile.Read(ref opened)==0||r[0]!="POST"||header("Origin")!="http://"+authority||header("X-Studio")!=key||
+                if(Volatile.Read(ref opened)==0||r[0]!="POST"||header("Origin")!="http://"+authority||
+                    (r[1]!="/end"&&header("X-Studio")!=key)||
                     !Int32.TryParse(header("Content-Length"),out len)||len<0||len>180*1024*1024){
                     await Respond(stream,new byte[0],"403 Forbidden");return;
                 }
@@ -168,7 +167,7 @@ namespace PrintStudio {
                     timeout.Change(180000,Timeout.Infinite);
                     await Upload(input,len,header("X-Request"),header("X-Name"));
                 }else{
-                    if(len>1024*1024)return;
+                    if(len>1024*1024||(r[1]=="/end"&&len!=key.Length))return;
                     var body=new byte[len];using(var dest=new MemoryStream(body))await Copy(input,dest,len);
                     if(disposed!=0)return;
                     switch(r[1]){
@@ -180,7 +179,10 @@ namespace PrintStudio {
                       case "/pref":
                         try{Preference(Utf8.GetString(body));}catch(Exception){Send("settingsError|");}
                         break;
-                      case "/end":await Respond(stream,new byte[0]);Finish();return;
+                      case "/end":
+                        if(Utf8.GetString(body)!=key)return;
+                        try{await Respond(stream,new byte[0]);}finally{Finish();}
+                        return;
                       default:return;
                     }
                 }
