@@ -55,6 +55,60 @@ class Workspace(unittest.TestCase):
         with fitz.open(stream=download.value.path().read_bytes(), filetype="pdf") as doc:
             return [re.findall(r"SOURCE-(\d+)", page.get_text()) for page in doc]
 
+    def test_file_order_and_single_print_job(self):
+        p = self.p
+        self.load(1)
+        with p.expect_file_chooser() as picker:
+            p.click("#append")
+        picker.value.set_files([dict(pdf_fixture(2), name="B.pdf"), pdf_fixture(3)])
+        expect(p.locator("#total")).to_have_text("6")
+        p.click("#stackToggle")
+        rows = p.locator("#filelist .fileRow")
+        expect(rows).to_have_count(3)
+        rows.last.drag_to(rows.first)
+        expect(rows.first.locator("small")).to_contain_text("3 עמודים")
+        rows.last.locator("button").last.click()
+        p.click("#orderCancel")
+        self.assertEqual(self.export(), [["1"], ["1"], ["2"], ["1"], ["2"], ["3"]])
+        p.click("#stackToggle")
+        rows.last.press("Alt+ArrowUp")
+        rows.first.locator("button").nth(1).click()
+        p.click("#orderApply")
+        self.assertEqual(self.export(), [["1"], ["2"], ["3"], ["1"], ["1"], ["2"]])
+        p.evaluate("""() => {
+            window.jobs = [];
+            window.print = () => {
+                jobs.push(document.querySelectorAll('#printArea img').length);
+                document.body.dataset.jobs = jobs.length;
+            };
+        }""")
+        p.select_option("#qdpi", "150")
+        p.keyboard.press("Control+p")
+        expect(p.locator("body")).to_have_attribute("data-jobs", "1", timeout=30000)
+        self.assertEqual(p.evaluate("jobs"), [6])
+        p.click("#stackToggle")
+        rows.nth(1).locator("button").last.click()
+        p.click("#orderApply")
+        self.assertEqual(self.export(), [["1"], ["2"], ["3"], ["1"], ["2"]])
+
+    def test_append_after_page_edits(self):
+        p = self.p
+        self.load(2)
+        p.click("#editPages")
+        p.click("#pageTiles [data-n='1']")
+        p.click("#duplicate")
+        p.click("#applyPages")
+        with p.expect_file_chooser() as picker:
+            p.click("#append")
+        picker.value.set_files(dict(pdf_fixture(1), name="B.pdf"))
+        expect(p.locator("#total")).to_have_text("4")
+        p.set_viewport_size({"width": 375, "height": 700})
+        p.click("#stackToggle")
+        self.assertTrue(p.eval_on_selector("#fileOrder", "x => x.scrollWidth <= x.clientWidth"))
+        p.click("#filelist .fileRow:last-child button:first-of-type")
+        p.click("#orderApply")
+        self.assertEqual(self.export(), [["1"], ["1"], ["2"], ["2"]])
+
     def test_screen_sizes_and_mobile_tools(self):
         p = self.p
         for width, height in [(1440, 900), (1024, 720), (770, 590), (390, 844), (320, 640)]:
