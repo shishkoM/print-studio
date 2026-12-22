@@ -2,11 +2,42 @@ name: Print Studio Windows
 on:
   push:
     branches: [main, "studio/**"]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      digest: ${{ steps.hash.outputs.digest }}
+      archive: ${{ steps.zip.outputs.artifact-url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix studio --ignore-scripts --no-audit --no-fund
+      - run: npm run build --prefix studio
+      - id: hash
+        run: echo "digest=$(sha256sum out/PrintStudio.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrintStudio-Offline
+          path: out/PrintStudio.html
+          if-no-files-found: error
+  compatibility:
+    needs: browser
+    uses: ./.github/workflows/edgehtml.yml
+    with:
+      digest: ${{ needs.browser.outputs.digest }}
   windows:
+    if: github.event_name != 'pull_request'
+    needs: browser
     runs-on: windows-2025
     timeout-minutes: 18
     steps:
@@ -16,7 +47,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.408
+      - uses: actions/download-artifact@v4
+        with:
+          name: PrintStudio-Offline
+          path: out
       - name: Build print component, editor and graphical installer
+        env:
+          PRINTSTUDIO_BROWSER_SHA256: ${{ needs.browser.outputs.digest }}
         run: python build.py
       - name: Validate PDF intake and file preservation
         run: dotnet run --project tests/Intake.csproj -- tests/sample.pdf
@@ -44,7 +81,7 @@ jobs:
             out/SHA256SUMS.txt
             out/PrintStudio5.msix
             out/Portable/
-            out/Cards-Duplex-A4.html
+            out/PrintStudio.html
       - name: Upload standalone Windows installer
         id: installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -56,25 +93,27 @@ jobs:
         id: editor
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: out/Cards-Duplex-A4.html
+          path: out/PrintStudio.html
           archive: false
           if-no-files-found: error
-      - name: Verify single-file downloads and link all three formats
+      - name: Verify single-file downloads and link downloads
         shell: pwsh
         env:
           SETUP_URL: ${{ steps.installer.outputs.artifact-url }}
+          HTML_ZIP_URL: ${{ needs.browser.outputs.archive }}
           HTML_URL: ${{ steps.editor.outputs.artifact-url }}
           ZIP_URL: ${{ steps.bundle.outputs.artifact-url }}
           SETUP_HASH: ${{ steps.installer.outputs.artifact-digest }}
           HTML_HASH: ${{ steps.editor.outputs.artifact-digest }}
         run: |
-          if (!$env:SETUP_URL -or !$env:HTML_URL -or !$env:ZIP_URL) { throw 'Missing download link' }
+          if (!$env:HTML_ZIP_URL -or !$env:SETUP_URL -or !$env:HTML_URL -or !$env:ZIP_URL) { throw 'Missing download link' }
           if ((Get-FileHash out/PrintStudio-Setup.exe).Hash -ne ($env:SETUP_HASH -replace '^sha256:', '')) { throw 'Installer digest mismatch' }
-          if ((Get-FileHash out/Cards-Duplex-A4.html).Hash -ne ($env:HTML_HASH -replace '^sha256:', '')) { throw 'HTML digest mismatch' }
+          if ((Get-FileHash out/PrintStudio.html).Hash -ne ($env:HTML_HASH -replace '^sha256:', '')) { throw 'HTML digest mismatch' }
           @"
           ## הורדות לבנייה הזו
 
           - [PrintStudio-Setup.exe]($env:SETUP_URL) — מתקין עצמאי ל־Windows x64, כולל המדפסת הווירטואלית
-          - [Cards-Duplex-A4.html]($env:HTML_URL) — עורך מקומי בדפדפן ללא התקנה
+          - [PrintStudio.html]($env:HTML_URL) — עורך מקומי ללא התקנה, כולל תמיכה ב־EdgeHTML
+          - [PrintStudio-Offline.zip]($env:HTML_ZIP_URL) — אותו עורך בקובץ דחוס
           - [PrintStudio-Windows-x64.zip]($env:ZIP_URL) — החבילה המלאה כולל הגרסה הניידת
           "@ | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
