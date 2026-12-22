@@ -82,6 +82,20 @@ def run(browser):
                 first = mini.tobytes()
                 mini.delete_pages(from_page=0, to_page=2)
         second = mini.tobytes()
+    with page.expect_file_chooser() as picker:
+        page.click("#append")
+    picker.value.set_files({"name": "A.pdf", "mimeType": "application/pdf", "buffer": first})
+    page.click("#stackToggle")
+    expect(page.locator("#filelist bdi")).to_have_text(["next.docx", "A.pdf"])
+    page.click("#filelist .fileRow:last-child button:first-of-type")
+    page.click("#orderApply")
+    with page.expect_download() as joined:
+        page.click("#export")
+    with fitz.open(stream=joined.value.path().read_bytes(), filetype="pdf") as doc:
+        assert len(doc) == 7 and "One0" in doc[0].get_text() and "One2" in doc[2].get_text()
+    with page.expect_download() as saved:
+        page.click("#saveExact")
+    assert saved.value.path().read_bytes() == PDF
     page.set_input_files("#file", [
         {"name": "A.pdf", "mimeType": "application/pdf", "buffer": first},
         {"name": "B.pdf", "mimeType": "application/pdf", "buffer": second},
