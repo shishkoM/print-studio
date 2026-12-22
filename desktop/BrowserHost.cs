@@ -29,7 +29,7 @@ namespace PrintStudio {
     readonly string prefs;
     static readonly object prefLock=new object();
     readonly System.Threading.Timer expiry;
-    int opened,reading,upload,disposed;
+    int opened,reading,upload,disposed,watching;
     public readonly string Tag="PS-"+Guid.NewGuid().ToString("N").Substring(0,8);
     public string Url {get{return "http://"+authority+"/"+ticket;}}
     static string Secret(){
@@ -162,7 +162,20 @@ namespace PrintStudio {
                     !Int32.TryParse(header("Content-Length"),out len)||len<0||len>180*1024*1024){
                     await Respond(stream,new byte[0],"403 Forbidden");return;
                 }
-                expiry.Change(90000,Timeout.Infinite);
+                // Monitor a dedicated connection. Closing a tab, a cancelled navigation
+                // request or a terminated browser need not deliver the final beacon.
+                if(r[1]=="/lifetime"&&len==0){
+                    if(Interlocked.Exchange(ref watching,1)!=0)return;
+                    timeout.Change(Timeout.Infinite,Timeout.Infinite);
+                    expiry.Change(Timeout.Infinite,Timeout.Infinite);
+                    try{
+                        var head=Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\nready\n");
+                        await stream.WriteAsync(head,0,head.Length);
+                        await stream.ReadAsync(buf,0,1);
+                    }finally{Finish();}
+                    return;
+                }
+                if(Volatile.Read(ref watching)==0)expiry.Change(90000,Timeout.Infinite);
                 if(r[1]=="/office"){
                     timeout.Change(180000,Timeout.Infinite);
                     await Upload(input,len,header("X-Request"),header("X-Name"));
@@ -226,11 +239,17 @@ namespace PrintStudio {
             Directory.Delete(dir);
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
-    void Finish(){if(Close())ended();}
-    bool Close(){
-        if(Interlocked.Exchange(ref disposed,1)!=0)return false;
-        expiry.Dispose();server.Stop();stop.Cancel();return true;
+    void Finish(){Close(true);}
+    void Close(bool notify){
+        if(Interlocked.Exchange(ref disposed,1)!=0)return;
+        expiry.Dispose();
+        try{if(notify)ended();}
+        finally{
+            server.Stop();
+            // Dispose HTTP streams off the closing callback, including its own socket.
+            Task.Run(()=>stop.Cancel());
+        }
     }
-    public void Dispose(){Close();}
+    public void Dispose(){Close(false);}
  }
 }

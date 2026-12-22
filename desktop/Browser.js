@@ -21,7 +21,7 @@
   async function post(path, body='', extra={}) {
     if (closed) throw Error('closed');
     const res=await fetch('/'+path,{method:'POST',credentials:'omit',cache:'no-store',
-      redirect:'error',headers:{'X-Studio':token,...extra},body,keepalive:path==='end'});
+      redirect:'error',headers:{'X-Studio':token,...extra},body});
     if(!res.ok)throw Error('local request failed');
     if(path!=='read')await res.arrayBuffer();
     return res;
@@ -63,9 +63,15 @@
     }
   });
   Object.defineProperty(window,'studioBridge',{value:bridge});
+  // Hold a cancellable response open for the lifetime of this one document.
+  const life=new AbortController();
+  fetch('/lifetime',{method:'POST',body:'',credentials:'omit',cache:'no-store',
+    redirect:'error',headers:{'X-Studio':token},signal:life.signal})
+    .then(r=>r.arrayBuffer()).then(stop,stop);
   window.addEventListener('pagehide',()=>{
-    if(!navigator.sendBeacon('/end',token))post('end',token).catch(()=>{});
     closed=true;
+    life.abort();
+    navigator.sendBeacon('/end',token);
   });
   for(const name of ['change','drop'])window.addEventListener(name,e=>{
     if(e.dataTransfer?.files?.length||e.target?.files?.length)documentOpen=true;
