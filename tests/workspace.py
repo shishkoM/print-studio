@@ -8,7 +8,7 @@ import unittest
 import fitz
 from playwright.sync_api import sync_playwright, expect
 
-from editor import ROOT, URL, HTML
+from editor import ROOT, URL, HTML, PAGE
 
 
 def pdf_fixture(pages=4):
@@ -585,7 +585,7 @@ class Workspace(unittest.TestCase):
 
     def test_print_trial_copies_and_real_file(self):
         p = self.p
-        p.goto((ROOT / "studio/Cards-Duplex-A4.html").as_uri())
+        p.goto(PAGE.as_uri())
         expect(p.locator("#frontCanvas canvas")).to_be_visible()
         self.load(2)
         p.evaluate("""() => {
