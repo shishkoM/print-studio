@@ -4,7 +4,11 @@
 
 ## הורדה
 
-פתחו את [רשימת הבניות המוצלחות](https://github.com/shishkoM/print-studio/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) ובחרו את הבנייה האחרונה. בסיכום הבנייה ובאזור **Artifacts** יש ארבע אפשרויות הורדה. הורדה מ־GitHub Actions דורשת כניסה לחשבון GitHub.
+[המתקין העדכני ל־Windows](https://github.com/shishkoM/print-studio/releases/latest/download/PrintStudio-Setup.exe) זמין ללא כניסה לחשבון. ב״תוכנות נוספות״ של עדכוני אוצריא בחרו במקור GitHub, במאגר `shishkoM/print-studio` ובקובץ `PrintStudio-Setup.exe`. אין לקבע תגית של גרסה מסוימת.
+
+אחרי הצלחת בדיקות ההפצה ב־`main` מתפרסמת גרסת Windows עם מספר בנייה רביעי עולה. לדוגמה, התגית `v5.7.0.26` מתאימה ל־`ProductVersion` ול־`FileVersion` של `5.7.0.26` במתקין ובתוכנה, ולאותה גרסת MSIX. שתי בניות שונות מזוהות גם כששם הקובץ לא השתנה. ניסיונות חוזרים של אותה ריצת GitHub שומרים על אותו מספר. בדיקות מענפים אחרים אינן מעדכנות את קישור ההפצה.
+
+לקבצים נוספים פתחו את [רשימת הבניות המוצלחות](https://github.com/shishkoM/print-studio/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) ובחרו את הבנייה האחרונה. בסיכום הבנייה ובאזור **Artifacts** יש ארבע אפשרויות הורדה. הורדה ישירה מ־GitHub Actions דורשת כניסה לחשבון GitHub.
 
 | קובץ | מתי לבחור בו |
 | --- | --- |
@@ -153,7 +157,7 @@ python build.py
 dotnet run --project tests/Intake.csproj -- tests/sample.pdf
 ```
 
-המתקין העצמאי נמצא בתיקיית `out`. החבילה המלאה כוללת גם את קובץ הדפדפן האוניברסלי.
+לבנייה מקומית ניתן להגדיר את PRINTSTUDIO_BUILD למספר בין 1 ל־65534. ב־GitHub Actions המספר מגיע מ־GITHUB_RUN_NUMBER. שלושת חלקי הגרסה הראשונים נקבעים ב־psa/AppxManifest.xml. המתקין העצמאי נמצא בתיקיית `out`. החבילה המלאה כוללת גם את קובץ הדפדפן האוניברסלי.
 
 ### בדיקות העורך
 

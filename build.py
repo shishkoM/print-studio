@@ -1,7 +1,7 @@
 """Build the desktop app, optional print workflow and single-file GUI installer."""
 from pathlib import Path as P
 import sys, os, subprocess, hashlib, shutil, xml.etree.ElementTree as ET
-import gzip, base64, zipfile, io, urllib.request, struct
+import re, gzip, base64, zipfile, io, urllib.request, struct
 from desktop.make_icon import icon
 root=P(__file__).resolve().parent
 os.chdir(root)
@@ -33,9 +33,27 @@ co=get('contracts','microsoft.windows.sdk.contracts','10.0.26100.1','933d0aee3bf
 sdks=subprocess.check_output(['dotnet','--list-sdks'],text=True).splitlines()
 sdk=next(s for s in reversed(sdks) if s.startswith('8.0.'))
 csc=P(sdk.split('[',1)[1].rstrip(']'))/sdk.split()[0]/'Roslyn/bincore/csc.dll'
+# The release tag, installer, application and printer package must agree. Otzaria
+# normalizes away +build suffixes but compares a fourth numeric component.
+source_manifest=P('psa/AppxManifest.xml').read_text(encoding='utf-8')
+identity=ET.fromstring(source_manifest).find('{*}Identity').attrib
+base,default_build=identity['Version'].rsplit('.',1)
+build=int(os.environ.get('PRINTSTUDIO_BUILD') or os.environ.get('GITHUB_RUN_NUMBER') or default_build)
+if not 1<=build<=65534: raise ValueError('Build must fit a Windows version component')
+version=f'{base}.{build}'
+stamped=source_manifest.replace('Version="'+identity['Version']+'"','Version="'+version+'"',1)
+app_manifest=P('desktop/app.manifest').read_text(encoding='utf-8')
+(out/'app.manifest').write_text(re.sub(r'(<assemblyIdentity version=")[0-9.]+',lambda m:m[1]+version,app_manifest,count=1),encoding='utf-8')
+version_cs=out/'WindowsVersion.cs'
+version_cs.write_text('using System.Reflection;\n'+''.join(
+    f'[assembly: Assembly{field}("{version}")]\n'
+    for field in ('Version','FileVersion','InformationalVersion'))+
+    f'internal static class BuildInfo {{ internal const string Version = "{version}"; }}\n',encoding='utf-8')
+(out/'version.txt').write_text(version,encoding='ascii')
+print('Windows version',version)
 def compile_cs(dest,items,extra=(),options=(),gui=True):
     refs=[r/(s+'.dll') for s in ['mscorlib','System','System.Core','System.Drawing','System.Windows.Forms','System.Xml','System.Runtime.Serialization','System.Web.Extensions','System.IO.Compression','Microsoft.CSharp','Facades/System.Runtime','Facades/System.Runtime.InteropServices.WindowsRuntime']]
-    run('dotnet',csc,'-nologo','-target:'+('winexe' if gui else 'exe'),'-platform:x64','-nostdlib+','-optimize+','-codepage:65001','-deterministic','-out:'+str(dest),'-win32manifest:desktop/app.manifest','-win32icon:desktop/studio.ico',*['-r:'+str(p) for p in refs+list(extra)],*options,*items)
+    run('dotnet',csc,'-nologo','-target:'+('winexe' if gui else 'exe'),'-platform:x64','-nostdlib+','-optimize+','-codepage:65001','-deterministic','-out:'+str(dest),'-win32manifest:out/app.manifest','-win32icon:desktop/studio.ico',*['-r:'+str(p) for p in refs+list(extra)],*options,version_cs,*items)
 html=P('studio/Cards-Duplex-A4.html').read_text(encoding='utf-8')
 script=html.split('<script>')[1].split('</script>')[0]
 expected=base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
@@ -76,7 +94,8 @@ for name in ('PrintStudio.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core
              'Microsoft.Web.WebView2.WinForms.dll','WebView2-LICENSE.txt','WebView2-NOTICE.txt'):
     (portable/name).write_bytes(files[name])
     portable_files.append(portable/name)
-files['AppxManifest.xml']=P('psa/AppxManifest.xml').read_bytes()
+files['AppxManifest.xml']=stamped.encode('utf-8')
+assert ET.fromstring(files['AppxManifest.xml']).find('{*}Identity').get('Version')==version
 mf=ET.fromstring(files['AppxManifest.xml'])
 ns={'m':'http://schemas.microsoft.com/appx/manifest/foundation/windows10','p':'http://schemas.microsoft.com/appx/manifest/printsupport/windows10/2'}
 app=mf.find('./m:Applications/m:Application',ns)
@@ -173,5 +192,5 @@ for exe in [editor,setup]:
 assert data in setup.read_bytes()
 assert packed in editor.read_bytes()
 print('Setup bytes',setup.stat().st_size,'Editor gzip bytes',len(packed))
-if setup.stat().st_size>5464064: raise ValueError('Installer grew beyond the original 5.7.0 build')
+if base=='5.7.0' and setup.stat().st_size>5464064: raise ValueError('Installer grew beyond the original 5.7.0 build')
 (out/'SHA256SUMS.txt').write_text(''.join(sha(p.read_bytes())+'  '+p.relative_to(out).as_posix()+'\n' for p in (setup,msix,browser,*portable_files)))
