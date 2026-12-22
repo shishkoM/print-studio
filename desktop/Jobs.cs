@@ -106,6 +106,7 @@ namespace PrintStudio {
        RefreshAll();
     }
     static void Activate(Window w){
+        if(w.ActivateExternal())return;
         if(w.WindowState==FormWindowState.Minimized)w.WindowState=FormWindowState.Normal;
         w.Show();w.BringToFront();w.Activate();
     }

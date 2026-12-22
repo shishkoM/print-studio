@@ -17,7 +17,7 @@ namespace PrintStudio {
  internal sealed partial class Window:Form {
    const string Address="https://printstudio.invalid/index.html";
    readonly Workbench app;
-   readonly WebView2 view;
+   WebView2 view;
    string job;
    bool received=false;
    bool starting=true,everSent=false,spooling=false;
@@ -34,23 +34,25 @@ namespace PrintStudio {
       if(job!=null)Text="Print Studio 5.7.0    |    "+Incoming.Label(job);
       Width=1350;Height=870;MinimumSize=new Size(770,590);StartPosition=FormStartPosition.CenterScreen;WindowState=FormWindowState.Maximized;
       Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-      view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};
-      Controls.Add(view);
       Shown+=Start;
       FormClosing+=(s,e)=>{
          if(spooling){e.Cancel=true;return;}
          if(job==null||!received||!File.Exists(job)||e.CloseReason==CloseReason.WindowsShutDown)return;
-         var reply=MessageBox.Show(this,"להסיר את העבודה מתור הסטודיו?\n\nכן — הסרת העותק הזמני.\nלא — שמירת המסמך המקורי בתור לפתיחה מחדש.\n\nעריכות שלא יוצאו ל־PDF לא יישמרו.","סיום עבודה",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2,MessageBoxOptions.RightAlign|MessageBoxOptions.RtlReading);
+         var reply=MessageBox.Show(this,"להסיר את העבודה מתור הסטודיו?\n\nכן — הסרת העותק הזמני.\nלא — שמירת המסמך המקורי בתור לפתיחה מחדש.\n\nעריכות שלא יוצאו ל־PDF לא יישמרו.","סיום עבודה",disconnected?MessageBoxButtons.YesNo:MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2,MessageBoxOptions.RightAlign|MessageBoxOptions.RtlReading);
          if(reply==DialogResult.Cancel)e.Cancel=true;
-         if(reply==DialogResult.Yes)try{File.Delete(job);}catch(Exception ex){e.Cancel=true;Studio.Alert(ex.Message);}
+         if(reply==DialogResult.Yes)try{File.Delete(job);}catch(Exception ex){e.Cancel=!disconnected;Studio.Alert(ex.Message);}
       };
-      FormClosed+=(s,e)=>{CancelConvert();ResetPrint();view.Dispose();};
+      FormClosed+=(s,e)=>{CancelConvert();ResetPrint();external?.Dispose();view?.Dispose();};
    }
    async void Start(object sender,EventArgs e){
      try{
+        if(Environment.GetCommandLineArgs().Contains("--browser")){StartExternal();return;}
         var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Studio.Root,"Browser"));
         if(IsDisposed)return;
+        view=new WebView2{Dock=DockStyle.Fill,AllowExternalDrop=true};
+        Controls.Add(view);
         await view.EnsureCoreWebView2Async(env);
+        if(IsDisposed)return;
         var web=view.CoreWebView2;
         web.Settings.AreDefaultContextMenusEnabled=false;
         web.Settings.AreHostObjectsAllowed=false;
@@ -68,7 +70,7 @@ namespace PrintStudio {
         web.AddWebResourceRequestedFilter("http://*",CoreWebView2WebResourceContext.All);
         web.WebResourceRequested+=(s,a)=>{
            if(a.Request.Uri==Address&&a.Request.Method=="GET"){
-             Stream source=Assembly.GetExecutingAssembly().GetManifestResourceStream("studio.html");
+             Stream source=BrowserHost.Editor();
              a.Response=env.CreateWebResourceResponse(source,200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
            }else a.Response=env.CreateWebResourceResponse(new MemoryStream(),403,"Blocked","Content-Type: text/plain");
         };
@@ -93,12 +95,15 @@ namespace PrintStudio {
         };
         web.Navigate(Address);
      }catch(Exception ex){
-       Studio.Alert("העורך דורש Microsoft Edge WebView2 Runtime עדכני. אם הקובץ הגיע מהמדפסת, עותק שטרם נקלט נשמר בתיקיית הקליטה.\n"+ex.Message);
+       if(IsDisposed)return;
+       if(!everReady){StartExternal();return;}
+       Studio.Alert("לא ניתן לפתוח את העורך. העבודה נשמרה בתור.\n"+ex.Message);
        Close();
      }
    }
    void Send(string msg){
-      if(!IsDisposed&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Address)view.CoreWebView2.PostWebMessageAsString(msg);
+      if(external!=null){external.Send(msg);return;}
+      if(!IsDisposed&&view!=null&&view.CoreWebView2!=null&&view.CoreWebView2.Source==Address)view.CoreWebView2.PostWebMessageAsString(msg);
    }
    public void UpdateTarget(){
      try{Send("target|"+(Studio.Preferred()??"אין מדפסת פלט זמינה"));}catch{Send("target|בחירת מדפסת");}
@@ -130,17 +135,17 @@ namespace PrintStudio {
      }catch(Exception ex){Send("interrupted|");Studio.Alert(ex.Message+"\nהמסמך שמור כאן\n"+job);}
    }
    async void Dispatch(string msg){
-     if(IsDisposed||view.CoreWebView2==null||view.CoreWebView2.Source!=Address)return;
+     if(IsDisposed||disconnected||(external==null&&(view==null||view.CoreWebView2==null||view.CoreWebView2.Source!=Address)))return;
      try{
        if(msg=="engines"){Send("engines|"+OfficeConvert.Engines());return;}
        if(convertId!=null&&msg=="convertStop|"+convertId){CancelConvert();return;}
-       if(msg=="ready"){everReady=true;UpdateTarget();await Deliver();return;}
+       if(msg=="ready"){if(external!=null)Hide();everReady=true;UpdateTarget();await Deliver();return;}
        if(msg=="received"&&job!=null&&everSent){
           received=true;
           return;
        }
        if(msg=="failed"){if(job!=null)Studio.Alert("העבודה לא נטענה אוטומטית. הקובץ נשמר כאן\n"+job);return;}
-       if(msg=="manage"){app.Manage(this);UpdateTarget();return;}
+       if(msg=="manage"){app.Manage(ParentWindow);UpdateTarget();return;}
        if(msg=="queuecheck"){
          try{
            var queues=await Task.Run(()=>PrinterSettings.InstalledPrinters.Cast<string>().ToArray());
@@ -158,7 +163,7 @@ namespace PrintStudio {
        }
        if(msg=="driver"){EditDriver();return;}
        if(msg=="refresh"){UpdateTarget();return;}
-       if(msg=="choose"){Studio.Choose(this);UpdateTarget();return;}
+       if(msg=="choose"){Studio.Choose(ParentWindow);UpdateTarget();return;}
        if(msg.StartsWith("targetset|",StringComparison.Ordinal)){
           try {
              string target=msg.Substring(10);
