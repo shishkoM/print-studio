@@ -2,7 +2,7 @@
 Print Studio 5.7.0, offline Edge build. Only the resulting HTML is needed at runtime.
 This rebuilds the compatibility variant from the original file, never from a generated copy.
 Use Node 24 in a clean scratch directory with this script. From the repository, first extract
-the unmodified HTML with git show c81989630955668274fc3789193eb75c773711b8:studio/Cards-Duplex-A4.html > base.html
+the unmodified HTML with git show origin/main:studio/Cards-Duplex-A4.html > base.html
 (use a byte-preserving shell). In the scratch directory run
 npm install --no-save --ignore-scripts esbuild@0.25.12 acorn@8.15.0 text-encoding@0.7.0 core-js@3.49.0 pako@2.1.0 intersection-observer@0.12.2 web-streams-polyfill@3.3.3 path2d@0.3.5 dialog-polyfill@0.5.6 resize-observer-polyfill@1.5.1 postcss@8.5.6 regexpu-core@6.4.0 pdfjs-dist@5.7.284
 node build-edge.cjs
