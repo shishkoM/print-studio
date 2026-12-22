@@ -1,15 +1,16 @@
 # Print Studio 5.7.0 · סטודיו להדפסה
 
-עורך עברי מקומי לפריסת מסמכים, כרטיסים דו־צדדיים, חוברות וכרזות. אפשר לערוך קובצי PDF ותמונות, לבחור מדפסת פלט ולייצא PDF. חלון ההתקנה פועל ב־Windows x64 עם ‎.NET Framework 4.8‎. העורך דורש Microsoft Edge WebView2 Runtime.
+עורך עברי מקומי לפריסת מסמכים, כרטיסים דו־צדדיים, חוברות וכרזות. אפשר לערוך קובצי PDF ותמונות, לבחור מדפסת פלט ולייצא PDF. חלון ההתקנה פועל ב־Windows x64 עם ‎.NET Framework 4.8‎. יישום Windows דורש Microsoft Edge WebView2 Runtime.
 
 ## הורדה
 
-פתחו את [רשימת הבניות המוצלחות](https://github.com/shishkoM/print-studio/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) ובחרו את הבנייה האחרונה. בסיכום הבנייה ובאזור **Artifacts** יש שלוש אפשרויות הורדה. הורדה מ־GitHub Actions דורשת כניסה לחשבון GitHub.
+פתחו את [רשימת הבניות המוצלחות](https://github.com/shishkoM/print-studio/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess) ובחרו את הבנייה האחרונה. בסיכום הבנייה ובאזור **Artifacts** יש ארבע אפשרויות הורדה. הורדה מ־GitHub Actions דורשת כניסה לחשבון GitHub.
 
 | קובץ | מתי לבחור בו |
 | --- | --- |
 | **PrintStudio-Setup.exe** | להתקנה או לעדכון ב־Windows x64, כולל אפשרות להוסיף מדפסת וירטואלית. המתקין מכיל את כל קובצי היישום ואפשר להוריד אותו לבדו. |
-| **Cards-Duplex-A4.html** | לעריכת PDF ותמונות ללא התקנה. פתחו את הקובץ בדפדפן. ההדפסה דרך הדפדפן. בחירת מדפסת בסטודיו, המרה דרך Office והמדפסת הווירטואלית זמינות ביישום Windows. |
+| **PrintStudio.html** | לעריכת PDF ותמונות ללא התקנה. פתחו את הקובץ בדפדפן. ההדפסה דרך הדפדפן. בחירת מדפסת בסטודיו, המרה דרך Office והמדפסת הווירטואלית זמינות ביישום Windows. |
+| **PrintStudio-Offline.zip** | אותו קובץ HTML להורדה דחוסה. חלצו ופתחו בדפדפן. |
 | **PrintStudio-Windows-x64.zip** | לחבילה המלאה. להפעלה ניידת חלצו את כל התיקייה ושמרו את קובצי ה־DLL ליד `Portable/PrintStudio.exe`. |
 
 ## הדפסת כמה קבצים בעבודה אחת
@@ -119,28 +120,35 @@
 - לפני הסרה שמרו את העבודות הדרושות. ניתן להסיר את תור ה־PDF דרך הגדרות המדפסות, ואת קיצורי הדרך דרך תפריט התחל ושולחן העבודה. קובצי העורך העצמאי נמצאים תחת `%LOCALAPPDATA%\Programs\PrintStudio5`. הנתונים ותיקיית הקליטה נמצאים בנפרד תחת `%LOCALAPPDATA%\PrintStudioDesk5`.
 - להסרת חבילת ה־MSIX השתמשו ביישומים המותקנים בהגדרות Windows. הסרתה עלולה למחוק עבודות שנותרו בתור האוטומטי.
 
-## כלל מחייב לשינויים בשני הענפים
+## פיתוח ותאימות
 
-כל שינוי ב־`main` חייב לעבור גם ל־`edge-offline` במסגרת אותה משימה. יש לשמור על הענפים הנפרדים ועל שמות הקבצים בכל ענף. בשינוי לעורך יש לבנות מחדש את `studio/PrintStudio.html` מהמקור העדכני ב־`main` בעזרת `studio/build-edge.cjs` שבענף התאימות.
+הפיתוח מתבצע ב־`main` בלבד. אין סנכרון בין ענפים. ענף `edge-offline` נשמר לקישורים היסטוריים בלבד. מקור העורך ב־`studio/Cards-Duplex-A4.html` מוטמע ב־WebView2. ממנו נוצר `out/PrintStudio.html`, הקובץ היחיד להפצה בדפדפנים. הוא משתמש ביכולות המודרניות כשאפשר וכולל מסלול מקומי ל־EdgeHTML 18.
 
-לפני סיום יש לבדוק את התכונה בשני הענפים ללא אינטרנט, להריץ את בדיקות הרגרסיה ואת בדיקת **EdgeHTML** המקורי של Windows 10 ולתעד את התוצאות. אם שינוי אינו מתאים למנוע הישן, יש לתעד ב־README של שני הענפים מה חסר, מדוע ומה החלופה. אם הבדיקה לא רצה או נכשלה, יש לציין זאת במפורש ולא לסמן את התאימות כמאומתת.
-
-[הוראות הסנכרון והבדיקות המלאות](AGENTS.md)
+מוסיפים יכולות מודרניות גם כשאין להן תמיכה ב־Edge הישן. במקרה כזה מספקים חלופה מקומית או משביתים רק את הפעולה החסרה במנוע הישן, מסבירים מדוע ומתעדים כאן את ההבדל. יש לשמור על היכולות הקיימות ועל עבודה ללא רשת. [כללי הפיתוח והבדיקה](AGENTS.md).
 
 ## בנייה מהמקור
 
-נדרשים Windows x64, ‏Python 3.11 ומעלה, ‎.NET SDK 8‎, Rust יציב ליעד x86_64-pc-windows-msvc וכלי הבנייה של Visual Studio ל־C++ עם Windows SDK 10.0.26100 ומעלה הכולל MakePri.exe. גרסאות חבילות NuGet וערכי SHA-256 שלהן מוגדרים בסקריפט הבנייה. רכיב ההדפסה נבנה עם Cargo.lock.
+לבניית קובץ הדפדפן בלבד נדרשים Node.js 24 ו־npm. משורש המאגר הריצו את הפקודות הבאות.
+
+```powershell
+npm ci --prefix studio --ignore-scripts
+npm run build --prefix studio
+```
+
+התקנת התלויות הראשונית עשויה לדרוש רשת. לאחר הבנייה אפשר להעתיק את `out/PrintStudio.html` לבדו ולפתוח אותו ללא אינטרנט. אין לערוך את התוצר ידנית.
+
+לבניית יישום Windows לאחר התקנת תלויות הדפדפן נדרשים Windows x64, ‏Python 3.11 ומעלה, ‎.NET SDK 8‎, Rust יציב ליעד x86_64-pc-windows-msvc וכלי הבנייה של Visual Studio ל־C++ עם Windows SDK 10.0.26100 ומעלה הכולל MakePri.exe. גרסאות חבילות NuGet וערכי SHA-256 שלהן מוגדרים בסקריפט הבנייה. רכיב ההדפסה נבנה עם Cargo.lock.
 
 ```powershell
 python build.py
 dotnet run --project tests/Intake.csproj -- tests/sample.pdf
 ```
 
-המתקין העצמאי נמצא בתיקיית `out`. אפשר להפעיל גם את `studio/Cards-Duplex-A4.html` בדפדפן ללא התקנה לעריכה מקומית.
+המתקין העצמאי נמצא בתיקיית `out`. החבילה המלאה כוללת גם את קובץ הדפדפן האוניברסלי.
 
 ### בדיקות העורך
 
-תהליך [Offline editor](https://github.com/shishkoM/print-studio/actions/workflows/editor.yml) מריץ את הבדיקות ב־Chrome ב־Linux וב־Edge ב־Windows. צילומי המסך נשמרים לשבעה ימים ב־Artifacts. להרצה מקומית משורש המאגר בסביבת Python נקייה השתמשו בפקודות הבאות.
+בדיקות מקור העורך רצות ב־Chrome וב־Edge. תהליך Windows בונה את קובץ ההפצה פעם אחת. [בדיקות התאימות](.github/workflows/edgehtml.yml) בודקות את אותו קובץ ב־Edge מודרני, במסלולי הגיבוי, ב־Chakra וב־WebView של EdgeHTML 18 ללא גישה לרשת. להרצה מקומית של הבדיקות משורש המאגר בסביבת Python נקייה השתמשו בפקודות הבאות.
 
 ```powershell
 python -m pip install playwright==1.56.0 pymupdf==1.26.6
@@ -148,6 +156,12 @@ python -m playwright install chromium
 python tests/workspace.py
 python tests/editor.py
 python tests/PrintPicker.py
+$env:PRINTSTUDIO_HTML = "out/PrintStudio.html"
+python tests/edge_offline.py
+python tests/workspace.py
+python tests/editor.py
+python tests/PrintPicker.py
+Remove-Item Env:PRINTSTUDIO_HTML
 ```
 
 אם הדפדפן מותקן, אפשר לדלג על פקודת ההתקנה שלו ולכוון את משתנה הסביבה `CHROMIUM` לקובץ ההפעלה של Chrome או Edge. הבדיקות פותחות את העורך ללא גישה לרשת.
